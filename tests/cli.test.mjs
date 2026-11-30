@@ -224,6 +224,18 @@ test("single-app mode runs the newest prisma CLI through npx, with no module and
   ]);
 });
 
+test("single-app mode passes the name input as --name", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7", "my-shop")[1], [
+    "--yes",
+    "prisma@8.1.0",
+    "deploy",
+    "--name",
+    "my-shop",
+    "--environment",
+    "pr-7",
+  ]);
+});
+
 test("single-app mode passes the environment and the pinned version", () => {
   assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7")[1], [
     "--yes",

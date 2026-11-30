@@ -209,6 +209,17 @@ test("a named module that does not exist stays a Composer deploy", () => {
   assert.match(result.stdout, /^prisma-deploy: mode=deploy module=app\/module\.ts /m);
 });
 
+test("the name input reaches the CLI in single-app mode, and is reported as unused with a Composer module", () => {
+  const singleApp = runMain({ ...OFFLINE_INPUTS, name: "my-shop" }, OFFLINE, {
+    ...SINGLE_APP,
+    bins: { npx: "#!/bin/sh\nexit 1\n" },
+  });
+  assert.match(singleApp.result.stdout, /deploy --name my-shop/);
+
+  const withModule = runMain({ ...OFFLINE_INPUTS, name: "my-shop" }, OFFLINE);
+  assert.match(withModule.result.stdout, /::warning::the name input is only used in single-app mode/);
+});
+
 test("the install-command input is reported as unused in single-app mode", () => {
   const { result } = runMain({ ...OFFLINE_INPUTS, "install-command": "pnpm install" }, OFFLINE, SINGLE_APP);
   assert.match(result.stdout, /::warning::the install-command input is not used in single-app mode/);

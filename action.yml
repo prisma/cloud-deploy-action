@@ -10,6 +10,9 @@ inputs:
   module:
     description: Path to your app's Composer module. Empty uses module.ts when it exists; a repository with no module.ts deploys in single-app mode
     default: ""
+  name:
+    description: Single-app mode only. The name to deploy under, which is also the name of the Project. Empty uses the name in package.json, else the folder name. A Composer module states its own name
+    default: ""
   mode:
     description: deploy or destroy
     default: deploy

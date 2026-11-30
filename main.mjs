@@ -250,6 +250,10 @@ if (singleApp) {
   );
 }
 
+if (!singleApp && input("name")) {
+  log("::warning::the name input is only used in single-app mode; a Composer module states its own name");
+}
+
 const installCommand = (() => {
   const explicit = input("install-command");
   if (explicit) return explicit;
@@ -326,7 +330,7 @@ if (singleApp) {
   if (!prismaVersion) {
     log("::warning::running prisma@latest: set the prisma-version input to an exact version, so that a new CLI release cannot change a deploy unseen");
   }
-  cliCommand = singleAppCliCommand(prismaVersion, environment);
+  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"));
 } else {
   await runPhase("install", installCommand);
 

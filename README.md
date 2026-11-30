@@ -83,10 +83,20 @@ A repository with no Composer module deploys as one Service. The action calls th
       - uses: prisma/cloud-deploy-action@v1
 ```
 
+A workflow that the Prisma Console writes names the Project, so that the deploy goes into the Project the repository is connected to:
+
+```yaml
+      - uses: prisma/cloud-deploy-action@v1
+        with:
+          name: my-shop
+        env:
+          PRISMA_REGION: eu-central-1
+```
+
 The action runs in this mode when the `module` input is empty and the working directory has no `module.ts`. It then runs one phase, `prisma deploy`:
 
 ```sh
-npx --yes prisma@latest deploy --environment <name>
+npx --yes prisma@latest deploy --name <name> --environment <environment>
 ```
 
 The Prisma CLI does the rest. It works out how to build and start the Service, builds it, and hands the result to Composer. Composer deploys it as it deploys a Composer module.
@@ -94,7 +104,8 @@ The Prisma CLI does the rest. It works out how to build and start the Service, b
 - The action runs no install and no build of its own. The `install-command` and `build-command` inputs are not used.
 - The `prisma-version` input sets the CLI version. Set it to an exact version. Empty runs the newest release and logs a warning, because no lockfile pins the CLI in this mode.
 - A push to the default branch deploys to production, with no `--environment` argument.
-- The CLI finds the Project, as it does for a Composer module. The action does not name it.
+- The Service deploys into the Project that has its name. The `name` input sets that name. Empty uses the `name` in `package.json`, else the folder name.
+- The first deploy creates the Project when no Project has that name. It then needs a region in the `PRISMA_REGION` environment variable of the step.
 - The `url` and `urls` outputs are read the same way as for a Composer module.
 
 ## How it works
@@ -118,6 +129,7 @@ The credential resolves in order: an explicit `PRISMA_SERVICE_TOKEN` from the en
 | `build-command` | `npm run build` | Your build command, run verbatim. It runs in both modes, because destroy evaluates the built app to know what to remove. The exact value `none` skips the build phase in both modes, for repositories with no build script; an empty value keeps the default. |
 | `install-command` | auto | Detected from the lockfile: `npm ci` for `package-lock.json`, `bun install --frozen-lockfile` for a bun lockfile. Set this to override. pnpm and yarn are not supported yet. |
 | `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, the repository deploys in [single-app mode](#deploying-a-repository-with-no-composer-module). |
+| `name` | empty | [Single-app mode](#deploying-a-repository-with-no-composer-module) only. The name to deploy under, which is also the name of the Project. Empty uses the `name` in `package.json`, else the folder name. With a Composer module the input is not used and the action logs a warning, because the module states its own name. |
 | `mode` | `deploy` | `deploy` or `destroy`. |
 | `environment` | derived | Empty derives the environment from the branch: the default branch deploys to production, any other branch name becomes the environment. `destroy` requires a resolved environment. On `prisma` 8.0.0-rc.30 and later the action passes it as `--environment`; earlier versions get `--stage`. |
 | `stage` | empty | The older name for `environment`, kept so existing workflows keep working. Setting both to different values fails the run. |
