@@ -213,3 +213,19 @@ test("the install-command input is reported as unused in single-app mode", () =>
   const { result } = runMain({ ...OFFLINE_INPUTS, "install-command": "pnpm install" }, OFFLINE, SINGLE_APP);
   assert.match(result.stdout, /::warning::the install-command input is not used in single-app mode/);
 });
+
+test("a build-command the user set is reported as unused in single-app mode, and the default is not", () => {
+  const set = runMain({ ...OFFLINE_INPUTS, "build-command": "none" }, OFFLINE, SINGLE_APP);
+  assert.match(set.result.stdout, /::warning::the build-command input is not used in single-app mode/);
+
+  const byDefault = runMain({ ...OFFLINE_INPUTS, "build-command": "npm run build" }, OFFLINE, SINGLE_APP);
+  assert.doesNotMatch(byDefault.result.stdout, /::warning::the build-command input is not used/);
+});
+
+test("single-app mode warns when the prisma version is not pinned, and not when it is", () => {
+  const unpinned = runMain(OFFLINE_INPUTS, OFFLINE, SINGLE_APP);
+  assert.match(unpinned.result.stdout, /::warning::running prisma@latest/);
+
+  const pinned = runMain({ ...OFFLINE_INPUTS, "prisma-version": "8.0.0" }, OFFLINE, SINGLE_APP);
+  assert.doesNotMatch(pinned.result.stdout, /::warning::running prisma@latest/);
+});

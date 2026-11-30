@@ -92,7 +92,7 @@ npx --yes prisma@latest deploy --environment <name>
 The Prisma CLI does the rest. It works out how to build and start the Service, builds it, and hands the result to Composer. Composer deploys it as it deploys a Composer module.
 
 - The action runs no install and no build of its own. The `install-command` and `build-command` inputs are not used.
-- The `prisma-version` input sets the CLI version. Empty runs the newest release.
+- The `prisma-version` input sets the CLI version. Set it to an exact version. Empty runs the newest release and logs a warning, because no lockfile pins the CLI in this mode.
 - A push to the default branch deploys to production, with no `--environment` argument.
 - The CLI finds the Project, as it does for a Composer module. The action does not name it.
 - The `url` and `urls` outputs are read the same way as for a Composer module.
