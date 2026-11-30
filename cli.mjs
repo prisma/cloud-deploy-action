@@ -140,8 +140,9 @@ export function selectPrismaCliCommand(prismaVersion, binExists, composerArgs) {
 }
 
 /**
- * The newest `prisma` CLI. A single app has no Composer version the CLI must
- * match, so a repository without a pinned version gets the current release.
+ * The newest `prisma` CLI. A repository with no Composer module has no
+ * Composer version the CLI must match, so it gets the current release unless
+ * the workflow pins one.
  */
 export const SINGLE_APP_PRISMA_VERSION = "latest";
 
@@ -149,26 +150,19 @@ export const SINGLE_APP_PRISMA_VERSION = "latest";
  * Returns [cmd, args, logLabel] for deploying a repository with no Composer
  * module. The CLI runs under Node.js through npx, so the repository's own
  * install and build commands run under the Node.js the workflow set up, not
- * under Bun's `node` shim. The repository's dependencies are not installed
- * yet at this point, so there is no local CLI to prefer.
+ * under Bun's `node` shim. The action has not installed the repository's
+ * dependencies, so there is no local CLI to prefer. The CLI finds the Project
+ * itself, as it does for a Composer module.
  *
  * @param {string} prismaVersion - The prisma-version input; empty uses SINGLE_APP_PRISMA_VERSION.
  * @param {string} environment - Empty for production.
- * @param {string} project - The project id or name.
  * @returns {[string, string[], string]}
  */
-export function singleAppCliCommand(prismaVersion, environment, project) {
+export function singleAppCliCommand(prismaVersion, environment) {
   const version = prismaVersion || SINGLE_APP_PRISMA_VERSION;
   return [
     "npx",
-    [
-      "--yes",
-      `prisma@${version}`,
-      "deploy",
-      "--project",
-      project,
-      ...(environment ? ["--environment", environment] : []),
-    ],
-    `single app: prisma@${version} (npx)`,
+    ["--yes", `prisma@${version}`, "deploy", ...(environment ? ["--environment", environment] : [])],
+    `single-app mode: prisma@${version} (npx)`,
   ];
 }

@@ -40,11 +40,29 @@ function runMain(inputs, env = {}, { files = { "module.ts": "" }, bins = {} } = 
   return { result, outputs: readFileSync(output, "utf8"), dir };
 }
 
-// A stub `npx` that records its arguments and prints what a single-app
-// `prisma deploy` prints on success.
+// What a deploy through Composer leaves behind: the result line on stdout and
+// the run report file. Single-app mode reads both the way module mode does.
+const RESULT_LINE = JSON.stringify({
+  kind: "result",
+  envelope: {
+    ok: true,
+    commandId: "deploy",
+    result: {
+      summary: {
+        nodes: [
+          { address: "web", entities: [{ kind: "compute-service", id: "cps_1", url: "https://web1.fra.prisma.build" }] },
+        ],
+      },
+    },
+  },
+});
+
+// A stub `npx` that records its arguments and prints the result line.
 const NPX_DEPLOYS = `#!/bin/sh
 printf '%s\\n' "$@" > "$RUNNER_TEMP/npx-args"
-printf 'web\\tcompute-service\\tcps_1\\thttps://web1.fra.prisma.build\\n'
+cat <<'RESULT'
+${RESULT_LINE}
+RESULT
 `;
 const SINGLE_APP = { files: { "package.json": "{}" }, bins: { npx: NPX_DEPLOYS } };
 const OFFLINE = { PRISMA_SERVICE_TOKEN: "token" };
@@ -108,17 +126,15 @@ test("refuses to deploy a repository without a prisma CLI when no prisma-version
   assert.match(result.stdout, /::error::config failed: no prisma CLI in node_modules from .* up to the repository root: add prisma as a devDependency/);
 });
 
-test("a repository with no module file deploys as a single app, with no install or build phase of its own", () => {
-  const { result, outputs, dir } = runMain({ ...OFFLINE_INPUTS, project: "proj_1" }, OFFLINE, SINGLE_APP);
+test("a repository with no module file deploys in single-app mode, with no install or build phase of its own", () => {
+  const { result, outputs, dir } = runMain(OFFLINE_INPUTS, OFFLINE, SINGLE_APP);
   assert.equal(result.status, 0, result.stdout);
-  assert.match(result.stdout, /^prisma-deploy: mode=deploy single app \(no Composer module\)/m);
+  assert.match(result.stdout, /^prisma-deploy: mode=deploy single-app mode \(no Composer module\)/m);
   assert.doesNotMatch(result.stdout, /::group::install|::group::build/);
   assert.deepEqual(readFileSync(join(dir, "npx-args"), "utf8").trim().split("\n"), [
     "--yes",
     "prisma@latest",
     "deploy",
-    "--project",
-    "proj_1",
     "--environment",
     "feat-x",
   ]);
@@ -127,33 +143,42 @@ test("a repository with no module file deploys as a single app, with no install 
   assert.match(outputs, /^urls=\{"web":"https:\/\/web1\.fra\.prisma\.build"\}$/m);
 });
 
-test("a single app on the default branch deploys to production, with no environment argument", () => {
-  const { result, dir } = runMain(
-    { ...OFFLINE_INPUTS, project: "proj_1" },
-    { ...OFFLINE, ...defaultBranchEvent() },
-    SINGLE_APP,
-  );
+test("single-app mode reads the deployed URLs from the run report when the deploy writes one", () => {
+  const report = JSON.stringify({
+    version: 2,
+    outcome: "succeeded",
+    app: null,
+    failure: null,
+    nodes: [
+      { address: "api", entities: [{ kind: "compute-service", id: "cps_2", url: "https://api2.fra.prisma.build" }] },
+    ],
+  });
+  const { result, outputs } = runMain(OFFLINE_INPUTS, OFFLINE, {
+    ...SINGLE_APP,
+    bins: { npx: `${NPX_DEPLOYS}cat > "$PRISMA_COMPOSER_REPORT_FILE" <<'REPORT'\n${report}\nREPORT\n` },
+  });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(outputs, /^url=https:\/\/api2\.fra\.prisma\.build$/m);
+  assert.match(outputs, /^urls=\{"api":"https:\/\/api2\.fra\.prisma\.build"\}$/m);
+});
+
+test("single-app mode on the default branch deploys to production, with no environment argument", () => {
+  const { result, dir } = runMain(OFFLINE_INPUTS, { ...OFFLINE, ...defaultBranchEvent() }, SINGLE_APP);
   assert.equal(result.status, 0, result.stdout);
   assert.deepEqual(readFileSync(join(dir, "npx-args"), "utf8").trim().split("\n"), [
     "--yes",
     "prisma@latest",
     "deploy",
-    "--project",
-    "proj_1",
   ]);
 });
 
-test("a single app uses the prisma-version input when it is set", () => {
-  const { dir } = runMain(
-    { ...OFFLINE_INPUTS, project: "proj_1", "prisma-version": "8.1.0" },
-    OFFLINE,
-    SINGLE_APP,
-  );
+test("single-app mode uses the prisma-version input when it is set", () => {
+  const { dir } = runMain({ ...OFFLINE_INPUTS, "prisma-version": "8.1.0" }, OFFLINE, SINGLE_APP);
   assert.match(readFileSync(join(dir, "npx-args"), "utf8"), /^prisma@8\.1\.0$/m);
 });
 
-test("a single app does not need bun on the runner", () => {
-  const { result } = runMain({ ...OFFLINE_INPUTS, project: "proj_1" }, OFFLINE, {
+test("single-app mode does not need bun on the runner", () => {
+  const { result } = runMain(OFFLINE_INPUTS, OFFLINE, {
     ...SINGLE_APP,
     bins: { ...SINGLE_APP.bins, bun: "#!/bin/sh\nexit 127\n" },
   });
@@ -161,22 +186,15 @@ test("a single app does not need bun on the runner", () => {
   assert.doesNotMatch(result.stdout, /bun/);
 });
 
-test("a failed single-app deploy fails the run and sets no url", () => {
-  const { result, outputs } = runMain({ ...OFFLINE_INPUTS, project: "proj_1" }, OFFLINE, {
+test("a failed deploy in single-app mode fails the run and sets no url", () => {
+  const { result, outputs } = runMain(OFFLINE_INPUTS, OFFLINE, {
     ...SINGLE_APP,
     bins: { npx: "#!/bin/sh\necho 'No start command.' >&2\nexit 1\n" },
   });
   assert.equal(result.status, 1);
   assert.match(outputs, /^outcome=failed$/m);
   assert.doesNotMatch(outputs, /^url=/m);
-  assert.match(result.stdout, /::error::deploy failed: npx --yes prisma@latest deploy --project proj_1 --environment feat-x exited with status 1/);
-});
-
-test("a single app without the project input fails when the projects cannot be listed", () => {
-  const { result, outputs } = runMain(OFFLINE_INPUTS, OFFLINE, SINGLE_APP);
-  assert.equal(result.status, 1);
-  assert.match(outputs, /^outcome=failed$/m);
-  assert.match(result.stdout, /::error::config failed: could not list the projects this credential can read .*; set the project input/);
+  assert.match(result.stdout, /::error::deploy failed: npx --yes prisma@latest deploy --environment feat-x exited with status 1/);
 });
 
 test("destroy refuses a repository without a Composer module", () => {
@@ -191,11 +209,7 @@ test("a named module that does not exist stays a Composer deploy", () => {
   assert.match(result.stdout, /^prisma-deploy: mode=deploy module=app\/module\.ts /m);
 });
 
-test("the install-command input is reported as unused for a single app", () => {
-  const { result } = runMain(
-    { ...OFFLINE_INPUTS, project: "proj_1", "install-command": "pnpm install" },
-    OFFLINE,
-    SINGLE_APP,
-  );
-  assert.match(result.stdout, /::warning::the install-command input is not used for a single app/);
+test("the install-command input is reported as unused in single-app mode", () => {
+  const { result } = runMain({ ...OFFLINE_INPUTS, "install-command": "pnpm install" }, OFFLINE, SINGLE_APP);
+  assert.match(result.stdout, /::warning::the install-command input is not used in single-app mode/);
 });

@@ -1,7 +1,7 @@
 // prisma/cloud-deploy-action: install, build, and deploy (or destroy) a
-// Prisma Composer app, or deploy a repository with no Composer module as a
-// single app, reporting the attempt to the Builds API when a credential is
-// available. Interface and behaviors are frozen by ./README.md.
+// Prisma Composer app, or deploy a repository with no Composer module
+// (single-app mode), reporting the attempt to the Builds API when a
+// credential is available. Interface and behaviors are frozen by ./README.md.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,12 +16,7 @@ import {
   singleAppCliCommand,
 } from "./cli.mjs";
 import { resolveCredential } from "./credentials.mjs";
-import {
-  deployedUrlsFromOutput,
-  deployedUrlsFromReport,
-  deployedUrlsFromSingleAppOutput,
-} from "./deployment.mjs";
-import { resolveSingleAppProject } from "./project.mjs";
+import { deployedUrlsFromOutput, deployedUrlsFromReport } from "./deployment.mjs";
 import { readRunReport, renderJobSummary } from "./summary.mjs";
 import { failurePatch, guardReport, makeReporter, mapPhase, reportEarlyFailure } from "./report.mjs";
 import { runCommand } from "./run.mjs";
@@ -152,11 +147,11 @@ async function runPhase(phase, command, args, capture = false) {
 }
 
 const mode = input("mode") || "deploy";
+const modulePath = input("module") || "module.ts";
 const prismaVersion = input("prisma-version");
 const workdir = resolve(process.env.GITHUB_WORKSPACE ?? ".", input("working-directory") || ".");
-const modulePath = input("module") || "module.ts";
-// A repository with no Composer module deploys as a single app: the Prisma CLI
-// runs the repository's own install, build and start commands.
+// Single-app mode: the repository has no Composer module. The Prisma CLI works
+// out how to build and start the Service, builds it, and deploys it.
 const singleApp = !input("module") && !existsSync(join(workdir, modulePath));
 const repository = process.env.GITHUB_REPOSITORY ?? "";
 const branch = process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || "";
@@ -183,7 +178,7 @@ const reportPath = resolve(workdir, process.env.PRISMA_COMPOSER_REPORT_FILE);
 
 log(
   singleApp
-    ? `prisma-deploy: mode=${mode} single app (no Composer module) working-directory=${workdir}`
+    ? `prisma-deploy: mode=${mode} single-app mode (no Composer module) working-directory=${workdir}`
     : `prisma-deploy: mode=${mode} module=${modulePath} working-directory=${workdir}`,
 );
 // Every exit path leaves valid JSON for fromJSON(); a deploy overwrites it (last write wins).
@@ -225,13 +220,13 @@ log(environment ? `${mode} target: environment ${environment}` : `${mode} target
 if (singleApp && mode === "destroy") {
   await failEarly(
     "config",
-    "destroy is not supported for a repository without a Composer module; delete the branch or the service in the Prisma Console",
+    "destroy is not supported for a repository without a Composer module; delete the branch or the Service in the Prisma Console",
   );
 }
 
 // Bun is required: composer runs under Bun, not Node. The generated Prisma
 // deploy workflow adds `oven-sh/setup-bun@v2` for every project.
-// A single app needs no Bun on the runner: the CLI runs under Node.js.
+// Single-app mode runs the CLI under Node.js, so it does not check for Bun.
 const bunVersionCheck = singleApp ? null : spawnSync("bun", ["--version"], { stdio: "pipe" });
 if (bunVersionCheck?.error?.code === "ENOENT") {
   await failEarly(
@@ -317,49 +312,51 @@ if (buildId) {
   setOutput("build-id", STUB_BUILD_ID);
 }
 
+let cliCommand;
 if (singleApp) {
-  await deploySingleApp();
-}
-
-await runPhase("install", installCommand);
-
-const localCli = findLocalPrismaCli(workdir, resolve(process.env.GITHUB_WORKSPACE ?? "."));
-const hasLocalBin = localCli !== null;
-if (!hasLocalBin && !prismaVersion) {
-  await fail(
-    "config",
-    `no prisma CLI in node_modules from ${workdir} up to the repository root: add prisma as a devDependency at the version that matches your app's @prisma/composer (the CLI and the app must be on the same Composer version), or set the prisma-version input`,
-  );
-}
-
-// Destroy builds too, by composer's own requirement: "destroy evaluates the
-// same stack program as deploy, which packages the built artifacts — so the
-// app must be built first" (its error text on 0.6.0). We wanted destroy to
-// skip the build so teardown never depends on the default branch's build
-// health; composer does not allow that today. `build-command: none` is
-// different: the app has no build step at all, so both modes skip the phase.
-const buildCommand = selectBuildCommand(input("build-command"));
-if (buildCommand === null) {
-  // Install already reported the server-side "build" phase (mapPhase sends
-  // install as "build"), so the skip needs no report update of its own.
-  log("build: skipped (build-command: none)");
+  // The CLI installs and builds the repository, so the action runs neither.
+  if (input("install-command")) {
+    log("::warning::the install-command input is not used in single-app mode; the Prisma CLI installs and builds the Service");
+  }
+  cliCommand = singleAppCliCommand(prismaVersion, environment);
 } else {
-  await runPhase("build", buildCommand);
-}
+  await runPhase("install", installCommand);
 
-// The environment name reaches the argv array straight from the event; it is
-// never interpolated into a shell string.
-const composerArgs = composerArguments(
-  mode,
-  modulePath,
-  environment,
-  localCli ? localCli.version : prismaVersion,
-);
-const [cliCmd, cliArgs, cliLabel] = selectPrismaCliCommand(
-  prismaVersion,
-  hasLocalBin,
-  composerArgs,
-);
+  const localCli = findLocalPrismaCli(workdir, resolve(process.env.GITHUB_WORKSPACE ?? "."));
+  const hasLocalBin = localCli !== null;
+  if (!hasLocalBin && !prismaVersion) {
+    await fail(
+      "config",
+      `no prisma CLI in node_modules from ${workdir} up to the repository root: add prisma as a devDependency at the version that matches your app's @prisma/composer (the CLI and the app must be on the same Composer version), or set the prisma-version input`,
+    );
+  }
+
+  // Destroy builds too, by composer's own requirement: "destroy evaluates the
+  // same stack program as deploy, which packages the built artifacts — so the
+  // app must be built first" (its error text on 0.6.0). We wanted destroy to
+  // skip the build so teardown never depends on the default branch's build
+  // health; composer does not allow that today. `build-command: none` is
+  // different: the app has no build step at all, so both modes skip the phase.
+  const buildCommand = selectBuildCommand(input("build-command"));
+  if (buildCommand === null) {
+    // Install already reported the server-side "build" phase (mapPhase sends
+    // install as "build"), so the skip needs no report update of its own.
+    log("build: skipped (build-command: none)");
+  } else {
+    await runPhase("build", buildCommand);
+  }
+
+  // The environment name reaches the argv array straight from the event; it is
+  // never interpolated into a shell string.
+  const composerArgs = composerArguments(
+    mode,
+    modulePath,
+    environment,
+    localCli ? localCli.version : prismaVersion,
+  );
+  cliCommand = selectPrismaCliCommand(prismaVersion, hasLocalBin, composerArgs);
+}
+const [cliCmd, cliArgs, cliLabel] = cliCommand;
 log(cliLabel);
 
 const deployOutput = await runPhase(mode, cliCmd, cliArgs, mode === "deploy");
@@ -383,29 +380,3 @@ if (reporter && buildId) {
   );
 }
 finish("succeeded", { urls });
-
-// Deploys a repository with no Composer module. The CLI installs and builds
-// by itself, because it compares the folders before and after the build to
-// find the build output; a build run here first would hide that output.
-async function deploySingleApp() {
-  if (input("install-command")) {
-    log("::warning::the install-command input is not used for a single app; set app.install in prisma.config.ts");
-  }
-  let project;
-  try {
-    project = await resolveSingleAppProject(input("project"), { apiUrl, token: credential.token });
-  } catch (error) {
-    await fail("config", error.message);
-  }
-  const [cliCmd, cliArgs, cliLabel] = singleAppCliCommand(prismaVersion, environment, project);
-  log(cliLabel);
-  const output = await runPhase("deploy", cliCmd, cliArgs, true);
-  const { urls, url } = deployedUrlsFromSingleAppOutput(output);
-  setOutput("url", url ?? "");
-  setOutput("urls", JSON.stringify(urls));
-  if (reporter && buildId) {
-    await reportUpdate(url ? { state: "succeeded", deployedUrl: url } : { state: "succeeded" }, "succeeded");
-  }
-  finish("succeeded", { urls });
-  process.exit(0);
-}

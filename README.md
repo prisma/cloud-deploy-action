@@ -73,25 +73,29 @@ Repositories that are not connected in the Console can deploy with an explicit c
 
 An explicit token always wins over the OIDC exchange.
 
-## Deploying a single app
+## Deploying a repository with no Composer module
 
-A repository with no Composer module deploys as a single app. The workflow needs no inputs:
+> This mode needs a `prisma` CLI release that deploys a repository with no `composer` section. No such release exists yet. Until one does, the CLI fails in this mode with an error about the missing `composer` section.
+
+A repository with no Composer module deploys as one Service. The action calls this single-app mode. The workflow needs no inputs:
 
 ```yaml
       - uses: prisma/cloud-deploy-action@v1
 ```
 
-The action runs in this mode when the `module` input is empty and the working directory has no `module.ts`. It then runs one phase, `prisma deploy`, and the Prisma CLI does the rest:
+The action runs in this mode when the `module` input is empty and the working directory has no `module.ts`. It then runs one phase, `prisma deploy`:
 
-- **Install** comes from your lockfile: npm, pnpm, yarn or bun.
-- **Build** is your `build` script.
-- **Start** is your `start` script, a server file or a static site your build wrote, or an entry file such as `index.ts`.
+```sh
+npx --yes prisma@latest deploy --environment <name>
+```
 
-The app starts on Prisma Cloud. It goes live only when it listens on a port; an app that exits at start fails the run with the app's own output, and the version that serves traffic stays unchanged.
+The Prisma CLI does the rest. It works out how to build and start the Service, builds it, and hands the result to Composer. Composer deploys it as it deploys a Composer module.
 
-To change a setting, add an `app` section to `prisma.config.ts` in the repository (`install`, `build`, `start`, `static`, `port`). The `install-command` and `build-command` inputs are not used for a single app, because the CLI compares your folders before and after the build to find what the build wrote.
-
-The project comes from the credential. A repository connected through the Prisma Console gets a token for its one linked project. With a workspace-wide `PRISMA_SERVICE_TOKEN`, set the `project` input.
+- The action runs no install and no build of its own. The `install-command` and `build-command` inputs are not used.
+- The `prisma-version` input sets the CLI version. Empty runs the newest release.
+- A push to the default branch deploys to production, with no `--environment` argument.
+- The CLI finds the Project, as it does for a Composer module. The action does not name it.
+- The `url` and `urls` outputs are read the same way as for a Composer module.
 
 ## How it works
 
@@ -111,12 +115,11 @@ The credential resolves in order: an explicit `PRISMA_SERVICE_TOKEN` from the en
 | --- | --- | --- |
 | `build-command` | `npm run build` | Your build command, run verbatim. It runs in both modes, because destroy evaluates the built app to know what to remove. The exact value `none` skips the build phase in both modes, for repositories with no build script; an empty value keeps the default. |
 | `install-command` | auto | Detected from the lockfile: `npm ci` for `package-lock.json`, `bun install --frozen-lockfile` for a bun lockfile. Set this to override. pnpm and yarn are not supported yet. |
-| `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, the repository deploys as a [single app](#deploying-a-single-app). |
-| `project` | derived | Single app only. The project id or name to deploy to. Empty uses the only project the credential can read, and fails the run when the credential can read several. |
+| `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, the repository deploys in [single-app mode](#deploying-a-repository-with-no-composer-module). |
 | `mode` | `deploy` | `deploy` or `destroy`. |
 | `environment` | derived | Empty derives the environment from the branch: the default branch deploys to production, any other branch name becomes the environment. `destroy` requires a resolved environment. On `prisma` 8.0.0-rc.30 and later the action passes it as `--environment`; earlier versions get `--stage`. |
 | `stage` | empty | The older name for `environment`, kept so existing workflows keep working. Setting both to different values fails the run. |
-| `prisma-version` | empty | Runs this `prisma` version via bunx when the repository has no `prisma` devDependency. Empty refuses to deploy such a repository. Repositories that carry the devDependency always deploy with their own installed version. A single app always runs this version through npx, and the newest release when the input is empty. |
+| `prisma-version` | empty | Runs this `prisma` version via bunx when the repository has no `prisma` devDependency. Empty refuses to deploy such a repository. Repositories that carry the devDependency always deploy with their own installed version. Single-app mode always runs this version through npx, and the newest release when the input is empty. |
 | `working-directory` | `.` | Where install, build, and deploy run. |
 | `api-url` | `https://api.prisma.io` | Prisma API base URL for the OIDC credential exchange. |
 
@@ -169,13 +172,12 @@ When a run has no credential, no `[report-stub]` log lines appear; the run is si
 
 Bun `1.3.10` or newer must be on the runner PATH. Add `oven-sh/setup-bun@v2` before this action step; it installs the latest Bun unless a pin (package.json's `packageManager`, a `.bun-version` file, or the step's `bun-version` input) says otherwise. Bun `1.3.9` and older omit Content-Length on the deploy's artifact upload, failing it with HTTP 411, so the action refuses to run on them with an error naming that bug. The generated Prisma deploy workflow adds the setup step for every project.
 
-A single app needs no Bun on the runner. It needs Node.js with npx, and the package manager your lockfile belongs to.
+Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
 
 ## Known limitations
 
-- `mode: destroy` refuses a repository with no Composer module. Delete the branch or the service in the Prisma Console.
-- For a single app, the build report shows the whole run as the deploy phase. Install and build run inside `prisma deploy`, so a failed build is reported as a failed deploy.
-
+- `mode: destroy` refuses a repository with no Composer module. Delete the branch or the Service in the Prisma Console.
+- In single-app mode, the action reports the whole run as the deploy phase, because install and build run inside `prisma deploy`.
 - `mode: destroy` does not work against the current CLI: `prisma` up to at least `8.0.0-rc.33` has no `destroy` command, so the destroy invocation fails. Composer removes one environment through the `destroy` operation of `@prisma/composer/control` instead. The action keeps the mode and its invocation shape while the CLI's teardown story is settled. In practice, repositories connected through the Prisma Console get preview teardown from the platform's branch automation when a branch is deleted, without running this action.
 - Install detection covers npm and bun lockfiles. Repositories using pnpm or yarn need an explicit `install-command`, and deploys are not tested against them yet.
 - Workflow runs triggered from forks receive no OIDC token from GitHub, so they skip deploying unless a `PRISMA_SERVICE_TOKEN` secret is provided.

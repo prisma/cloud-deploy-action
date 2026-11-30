@@ -216,21 +216,19 @@ test("reports an empty version when the prisma package cannot be read", () => {
   assert.deepEqual(findLocalPrismaCli(root, root), { version: "" });
 });
 
-test("a single app runs the newest prisma CLI through npx", () => {
-  assert.deepEqual(singleAppCliCommand("", "", "proj_1"), [
+test("single-app mode runs the newest prisma CLI through npx, with no module and no project", () => {
+  assert.deepEqual(singleAppCliCommand("", ""), [
     "npx",
-    ["--yes", "prisma@latest", "deploy", "--project", "proj_1"],
-    "single app: prisma@latest (npx)",
+    ["--yes", "prisma@latest", "deploy"],
+    "single-app mode: prisma@latest (npx)",
   ]);
 });
 
-test("a single app passes the environment and the pinned version", () => {
-  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7", "web")[1], [
+test("single-app mode passes the environment and the pinned version", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7")[1], [
     "--yes",
     "prisma@8.1.0",
     "deploy",
-    "--project",
-    "web",
     "--environment",
     "pr-7",
   ]);
