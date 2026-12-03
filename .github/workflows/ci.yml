@@ -157,9 +157,63 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bun scripts/sweep.ts
 
+  e2e-single-app:
+    name: The action deploys a repository with no Composer module
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The sweep reads whether the run that made a Project has finished.
+      actions: read
+    env:
+      # The action cannot destroy a deploy with no Composer module, so each run
+      # deploys into a Project of its own and deletes that Project afterwards.
+      PROJECT: cloud-deploy-action-e2e-single-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # No Bun: the action runs the CLI under Node.js in this mode.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Give the app a body only this run has
+        run: printf '{"project":"%s"}' "$PROJECT" > e2e/single-app/run.json
+      # No environment input: a pull request run deploys to an environment named
+      # after its branch, and a run on main deploys to production.
+      - name: Deploy with the action
+        id: deploy
+        uses: ./
+        timeout-minutes: 15
+        env:
+          PRISMA_SERVICE_TOKEN: ${{ secrets.PRISMA_SERVICE_TOKEN }}
+          # The deploy creates the Project, which needs a region. Same as e2e/app.
+          PRISMA_REGION: us-east-1
+        with:
+          working-directory: e2e/single-app
+          name: ${{ env.PROJECT }}
+      - name: Check the action's outputs and the deployed service
+        env:
+          OUTCOME: ${{ steps.deploy.outputs.outcome }}
+          URL: ${{ steps.deploy.outputs.url }}
+          URLS: ${{ steps.deploy.outputs.urls }}
+          REPORT_PATH: ${{ steps.deploy.outputs.report-path }}
+          EXPECTED_BODY: '{"project":"${{ env.PROJECT }}"}'
+        timeout-minutes: 5
+        run: node e2e/verify.mjs
+      - name: Delete the Project, and Projects earlier runs left behind
+        if: always() && steps.deploy.outcome != 'skipped' && steps.deploy.outputs.outcome != 'skipped-no-credential'
+        timeout-minutes: 10
+        env:
+          PRISMA_SERVICE_TOKEN: ${{ secrets.PRISMA_SERVICE_TOKEN }}
+          PRISMA_WORKSPACE_ID: ${{ secrets.PRISMA_WORKSPACE_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node e2e/single-app-cleanup.mjs
+
   report-failure:
     name: Report a failure on main, a scheduled, manual or prisma-released run to Slack
-    needs: [check, prisma-cli, e2e]
+    needs: [check, prisma-cli, e2e, e2e-single-app]
     # failure() misses a needed job that was cancelled or lost its runner.
     if: >-
       always() &&
@@ -173,7 +227,7 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           TEXT: >-
             :rotating_light: prisma/cloud-deploy-action CI failed on a ${{ github.event_name }} run of ${{ github.ref_name }}
-            (check: ${{ needs.check.result }}, prisma CLI arguments: ${{ needs.prisma-cli.result }}, end-to-end deploy: ${{ needs.e2e.result }}).
+            (check: ${{ needs.check.result }}, prisma CLI arguments: ${{ needs.prisma-cli.result }}, end-to-end deploy: ${{ needs.e2e.result }}, end-to-end deploy with no Composer module: ${{ needs.e2e-single-app.result }}).
             Deploys that use the action may be broken.
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
