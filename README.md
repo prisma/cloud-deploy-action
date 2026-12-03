@@ -101,8 +101,10 @@ npx --yes prisma@latest deploy --name <name> --environment <environment>
 
 The Prisma CLI does the rest. It works out how to build and start the Service, builds it, and hands the result to Composer. Composer deploys it as it deploys a Composer module.
 
-- The action runs no install and no build of its own. The `install-command` and `build-command` inputs are not used.
+- The action runs no install and no build of its own, and does not use the `install-command` and `build-command` inputs. A repository with a `prisma.config.ts` is the one exception, described below.
 - The `prisma-version` input sets the CLI version. Set it to an exact version. Empty runs the newest release and logs a warning, because no lockfile pins the CLI in this mode.
+- **A repository with a `prisma.config.ts` is installed first.** The CLI reads that file before it runs, and the file imports the repository's own packages. So the action runs the install command (`install-command`, else from the lockfile: npm, bun, pnpm or yarn), and the CLI then installs again as part of its build. When the install gives the repository its own `prisma` at 8.0.0-rc.37 or later and `prisma-version` is empty, the action runs that CLI (`npx --no-install prisma deploy`), because a config file must be read by the CLI from the same install.
+- A `prisma.config.ts` written for Prisma ORM 7 stops the deploy with `CLI.CONFIG_MISSING_MARKER`. The CLI refuses a config file that was not made with `definePrismaConfig`.
 - A push to the default branch deploys to production, with no `--environment` argument.
 - The Service deploys into the Project that has its name. The `name` input sets that name. Empty uses the `name` in `package.json`, else the folder name.
 - The first deploy creates the Project when no Project has that name. It then needs a region in the `PRISMA_REGION` environment variable of the step.

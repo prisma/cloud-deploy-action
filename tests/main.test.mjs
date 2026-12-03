@@ -220,6 +220,82 @@ test("the name input reaches the CLI in single-app mode, and is reported as unus
   assert.match(withModule.result.stdout, /::warning::the name input is only used in single-app mode/);
 });
 
+// A stub install command that records its arguments and leaves the repository its own prisma CLI.
+const installsPrisma = (version) => `#!/bin/sh
+printf '%s\\n' "$0 $*" > "$RUNNER_TEMP/install-args"
+mkdir -p node_modules/.bin node_modules/prisma
+printf '{"version":"${version}"}' > node_modules/prisma/package.json
+touch node_modules/.bin/prisma
+`;
+const withConfig = (lockfile, bins) => ({
+  files: { "package.json": "{}", "prisma.config.ts": "", [lockfile]: "" },
+  bins: { npx: NPX_DEPLOYS, ...bins },
+});
+const npxArgs = (dir) => readFileSync(join(dir, "npx-args"), "utf8").trim().split("\n");
+
+test("single-app mode with a prisma.config.ts installs first and runs the repository's own CLI", () => {
+  const { result, dir } = runMain(
+    OFFLINE_INPUTS,
+    OFFLINE,
+    withConfig("package-lock.json", { npm: installsPrisma("8.0.0-rc.39") }),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci$/m);
+  assert.ok(result.stdout.indexOf("::group::install") < result.stdout.indexOf("::group::deploy"));
+  assert.deepEqual(npxArgs(dir), ["--no-install", "prisma", "deploy", "--environment", "feat-x"]);
+  assert.doesNotMatch(result.stdout, /::warning::running prisma@latest/);
+});
+
+test("single-app mode with a prisma.config.ts fetches the CLI when the repository's own cannot deploy without a Composer module", () => {
+  for (const version of ["8.0.0-rc.36", "7.10.1"]) {
+    const { result, dir } = runMain(OFFLINE_INPUTS, OFFLINE, withConfig("package-lock.json", { npm: installsPrisma(version) }));
+    assert.equal(result.status, 0, result.stdout);
+    assert.deepEqual(npxArgs(dir), ["--yes", "prisma@latest", "deploy", "--environment", "feat-x"]);
+    assert.match(result.stdout, /::warning::running prisma@latest/);
+  }
+});
+
+test("single-app mode with a prisma.config.ts runs the prisma-version input, not the repository's own CLI", () => {
+  const { dir } = runMain(
+    { ...OFFLINE_INPUTS, "prisma-version": "8.1.0" },
+    OFFLINE,
+    withConfig("package-lock.json", { npm: installsPrisma("8.0.0-rc.39") }),
+  );
+  assert.deepEqual(npxArgs(dir).slice(0, 2), ["--yes", "prisma@8.1.0"]);
+});
+
+test("single-app mode with a prisma.config.ts installs with pnpm, yarn or the install-command input", () => {
+  const pnpm = runMain(OFFLINE_INPUTS, OFFLINE, withConfig("pnpm-lock.yaml", { pnpm: installsPrisma("8.0.0-rc.39") }));
+  assert.match(readFileSync(join(pnpm.dir, "install-args"), "utf8"), /pnpm install --frozen-lockfile$/m);
+
+  const yarn = runMain(OFFLINE_INPUTS, OFFLINE, withConfig("yarn.lock", { yarn: installsPrisma("8.0.0-rc.39") }));
+  assert.match(readFileSync(join(yarn.dir, "install-args"), "utf8"), /yarn install --frozen-lockfile$/m);
+
+  const explicit = runMain(
+    { ...OFFLINE_INPUTS, "install-command": "pnpm install --prod=false" },
+    OFFLINE,
+    withConfig("pnpm-lock.yaml", { pnpm: installsPrisma("8.0.0-rc.39") }),
+  );
+  assert.match(readFileSync(join(explicit.dir, "install-args"), "utf8"), /pnpm install --prod=false$/m);
+  assert.doesNotMatch(explicit.result.stdout, /::warning::the install-command input is not used/);
+});
+
+test("single-app mode with a prisma.config.ts and no lockfile warns and still runs the CLI", () => {
+  const { result, dir } = runMain(OFFLINE_INPUTS, OFFLINE, {
+    files: { "package.json": "{}", "prisma.config.ts": "" },
+    bins: { npx: NPX_DEPLOYS },
+  });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /::warning::found a prisma\.config\.ts but no lockfile/);
+  assert.doesNotMatch(result.stdout, /::group::install/);
+  assert.deepEqual(npxArgs(dir).slice(0, 2), ["--yes", "prisma@latest"]);
+});
+
+test("a pnpm or yarn lockfile gives a Composer module no install command", () => {
+  const { result } = runMain({}, {}, { files: { "module.ts": "", "prisma.config.ts": "", "pnpm-lock.yaml": "" } });
+  assert.match(result.stdout, /install-auto-detect-failed/);
+});
+
 test("the install-command input is reported as unused in single-app mode", () => {
   const { result } = runMain({ ...OFFLINE_INPUTS, "install-command": "pnpm install" }, OFFLINE, SINGLE_APP);
   assert.match(result.stdout, /::warning::the install-command input is not used in single-app mode/);
