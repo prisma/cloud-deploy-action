@@ -6,7 +6,7 @@ import {
   isSupportedBunVersion,
   selectPrismaCliCommand,
   deploysWithoutComposerModule,
-  hasPrismaConfig,
+  nearestDirectoryWith,
   singleAppCliCommand,
   takesEntryFlag,
   takesEnvironmentFlag,
@@ -241,17 +241,22 @@ test("8.0.0-rc.37 is the first CLI that deploys without a Composer module", () =
   assert.equal(deploysWithoutComposerModule("8.0.0"), true);
 });
 
-test("a prisma.config.ts is found in the working directory or above it, up to the repository root", () => {
+test("the nearest directory with a file is the working directory or one above it, up to the repository root", () => {
   const root = mkdtempSync(join(tmpdir(), "config-"));
-  const pkg = join(root, "repo", "apps", "web");
+  const repo = join(root, "repo");
+  const pkg = join(repo, "apps", "web");
+  const names = ["prisma.config.ts", "other.ts"];
   mkdirSync(pkg, { recursive: true });
-  assert.equal(hasPrismaConfig(pkg, join(root, "repo")), false);
+  assert.equal(nearestDirectoryWith(names, pkg, repo), null);
 
   writeFileSync(join(root, "prisma.config.ts"), "");
-  assert.equal(hasPrismaConfig(pkg, join(root, "repo")), false, "a file above the repository root does not count");
+  assert.equal(nearestDirectoryWith(names, pkg, repo), null, "a file above the repository root does not count");
 
-  writeFileSync(join(root, "repo", "prisma.config.ts"), "");
-  assert.equal(hasPrismaConfig(pkg, join(root, "repo")), true);
+  writeFileSync(join(repo, "other.ts"), "");
+  assert.equal(nearestDirectoryWith(names, pkg, repo), repo);
+
+  writeFileSync(join(pkg, "prisma.config.ts"), "");
+  assert.equal(nearestDirectoryWith(names, pkg, repo), pkg);
 });
 
 test("single-app mode passes the name input as --name", () => {

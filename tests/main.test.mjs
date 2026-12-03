@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 // Runs main.mjs with a stub `bun` that reports a supported version, in a
@@ -20,6 +20,7 @@ function runMain(inputs, env = {}, { files = { "module.ts": "" }, bins = {} } = 
     chmodSync(join(bin, name), 0o755);
   }
   for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(workspace, name)), { recursive: true });
     writeFileSync(join(workspace, name), content);
   }
   const output = join(dir, "output");
@@ -222,7 +223,7 @@ test("the name input reaches the CLI in single-app mode, and is reported as unus
 
 // A stub install command that records its arguments and leaves the repository its own prisma CLI.
 const installsPrisma = (version) => `#!/bin/sh
-printf '%s\\n' "$0 $*" > "$RUNNER_TEMP/install-args"
+printf '%s\\n' "$0 $*" "$PWD" > "$RUNNER_TEMP/install-args"
 mkdir -p node_modules/.bin node_modules/prisma
 printf '{"version":"${version}"}' > node_modules/prisma/package.json
 touch node_modules/.bin/prisma
@@ -278,6 +279,28 @@ test("single-app mode with a prisma.config.ts installs with pnpm, yarn or the in
   );
   assert.match(readFileSync(join(explicit.dir, "install-args"), "utf8"), /pnpm install --prod=false$/m);
   assert.doesNotMatch(explicit.result.stdout, /::warning::the install-command input is not used/);
+});
+
+test("single-app mode installs where the lockfile is when the config file is above the working directory", () => {
+  const { result, dir } = runMain({ ...OFFLINE_INPUTS, "working-directory": "apps/web" }, OFFLINE, {
+    files: { "prisma.config.ts": "", "package-lock.json": "", "apps/web/package.json": "{}" },
+    bins: { npx: NPX_DEPLOYS, npm: installsPrisma("8.0.0-rc.39") },
+  });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci\n.*\/workspace\n$/);
+  assert.deepEqual(npxArgs(dir).slice(0, 2), ["--no-install", "prisma"]);
+});
+
+test("the install-command input runs in the working directory in single-app mode", () => {
+  const { dir } = runMain(
+    { ...OFFLINE_INPUTS, "working-directory": "apps/web", "install-command": "npm ci --prefix ../.." },
+    OFFLINE,
+    {
+      files: { "prisma.config.ts": "", "package-lock.json": "", "apps/web/package.json": "{}" },
+      bins: { npx: NPX_DEPLOYS, npm: installsPrisma("8.0.0-rc.39") },
+    },
+  );
+  assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci --prefix \.\.\/\.\.\n.*\/workspace\/apps\/web\n$/);
 });
 
 test("single-app mode with a prisma.config.ts and no lockfile warns and still runs the CLI", () => {

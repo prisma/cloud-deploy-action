@@ -5,7 +5,7 @@ inputs:
     description: Your build command, run verbatim in both modes; the exact value "none" skips the build phase. Not used in single-app mode, where the Prisma CLI builds the Service
     default: npm run build
   install-command:
-    description: Empty auto-detects from the lockfile (npm ci or bun install --frozen-lockfile). In single-app mode the Prisma CLI installs the dependencies, and the action installs first only when the repository has a prisma.config.ts
+    description: Empty auto-detects from the lockfile (npm ci or bun install --frozen-lockfile; a Composer module with pnpm or yarn must set this). In single-app mode the Prisma CLI installs the dependencies, and the action installs first only when the repository has a prisma.config.ts, in the folder with the lockfile, and then also detects pnpm and yarn
     default: ""
   module:
     description: Path to your app's Composer module. Empty uses module.ts when it exists; a repository with no module.ts deploys in single-app mode

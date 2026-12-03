@@ -1,12 +1,12 @@
 // Deletes the Project this run deployed e2e/single-app into, then the Projects
 // of finished runs that could not delete their own. The action cannot destroy
-// a deploy with no Composer module, so each run gets a Project of its own,
-// named cloud-deploy-action-e2e-single-<run id>-<attempt>. A leftover that
-// will not go away fails the job only once it is a day old.
+// a deploy with no Composer module, so each job gets a Project of its own,
+// named cloud-deploy-action-e2e-single-<run id>-<attempt>-<matrix entry>. A
+// leftover that will not go away fails the job only once it is a day old.
 import { spawnSync } from "node:child_process";
 import { finishedRun } from "./finished-run.mjs";
 
-const RUN_PROJECT_RE = /^cloud-deploy-action-e2e-single-(\d+)-\d+$/;
+const RUN_PROJECT_RE = /^cloud-deploy-action-e2e-single-(\d+)-\d+-[a-z]+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const { PROJECT = "" } = process.env;
 if (!RUN_PROJECT_RE.test(PROJECT)) throw new Error(`refusing to delete "${PROJECT}": not a Project of this job`);

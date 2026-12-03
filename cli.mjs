@@ -93,17 +93,18 @@ export function deploysWithoutComposerModule(version) {
 }
 
 /**
- * Whether `workdir` or a parent, up to `root`, holds a prisma.config.ts.
- * The CLI reads every such file before it runs a command.
+ * The nearest directory, from `workdir` up to `root`, that holds a file with
+ * one of `names`. Null when none does.
  *
+ * @param {string[]} names
  * @param {string} workdir
  * @param {string} root - The repository root; the search does not go above it.
- * @returns {boolean}
+ * @returns {string | null}
  */
-export function hasPrismaConfig(workdir, root) {
+export function nearestDirectoryWith(names, workdir, root) {
   for (let dir = workdir; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, "prisma.config.ts"))) return true;
-    if (dirname(dir) === dir || relative(root, dir) === "") return false;
+    if (names.some((name) => existsSync(join(dir, name)))) return dir;
+    if (dirname(dir) === dir || relative(root, dir) === "") return null;
   }
 }
 
