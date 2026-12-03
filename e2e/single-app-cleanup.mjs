@@ -36,11 +36,12 @@ function deleteProject({ id, name }) {
 
 const failed = [];
 let swept = 0;
-for (const project of projects()) {
-  if (project.name === PROJECT) {
-    if (!deleteProject(project)) failed.push(project.name);
-    continue;
-  }
+const listed = projects();
+// This run's own Project goes first, so an error in the sweep cannot leave it deployed.
+const own = listed.find((project) => project.name === PROJECT);
+if (own && !deleteProject(own)) failed.push(own.name);
+for (const project of listed) {
+  if (project === own) continue;
   const run = await finishedRun(project.name.match(RUN_PROJECT_RE)[1]);
   if (!run) continue;
   if (deleteProject(project)) {
