@@ -73,7 +73,44 @@ Repositories that are not connected in the Console can deploy with an explicit c
 
 An explicit token always wins over the OIDC exchange.
 
+## Deploying a repository with no Composer module
+
+> This mode needs a `prisma` CLI release that deploys a repository with no `composer` section. No such release exists yet. Until one does, the CLI fails in this mode with an error about the missing `composer` section.
+
+A repository with no Composer module deploys as one Service. The action calls this single-app mode. The workflow needs no inputs:
+
+```yaml
+      - uses: prisma/cloud-deploy-action@v1
+```
+
+A workflow that the Prisma Console writes names the Project, so that the deploy goes into the Project the repository is connected to:
+
+```yaml
+      - uses: prisma/cloud-deploy-action@v1
+        with:
+          name: my-shop
+        env:
+          PRISMA_REGION: eu-central-1
+```
+
+The action runs in this mode when the `module` input is empty and the working directory has no `module.ts`. It then runs one phase, `prisma deploy`:
+
+```sh
+npx --yes prisma@latest deploy --name <name> --environment <environment>
+```
+
+The Prisma CLI does the rest. It works out how to build and start the Service, builds it, and hands the result to Composer. Composer deploys it as it deploys a Composer module.
+
+- The action runs no install and no build of its own. The `install-command` and `build-command` inputs are not used.
+- The `prisma-version` input sets the CLI version. Set it to an exact version. Empty runs the newest release and logs a warning, because no lockfile pins the CLI in this mode.
+- A push to the default branch deploys to production, with no `--environment` argument.
+- The Service deploys into the Project that has its name. The `name` input sets that name. Empty uses the `name` in `package.json`, else the folder name.
+- The first deploy creates the Project when no Project has that name. It then needs a region in the `PRISMA_REGION` environment variable of the step.
+- The `url` and `urls` outputs are read the same way as for a Composer module.
+
 ## How it works
+
+This section describes a deploy with a Composer module. When the `module` input is empty and the working directory has no `module.ts`, the action runs a single phase instead, described in [Deploying a repository with no Composer module](#deploying-a-repository-with-no-composer-module): the action does not install, build, check Bun or look for the repository's own `prisma` CLI.
 
 Each run has three phases: install, build, and deploy. Your workflow owns checkout and the toolchain. The action runs your install and build commands exactly as configured, and it never inspects your repository to decide how to build. A repository with no build script — one that runs its source directly — sets `build-command: none` to skip the build phase. The deploy phase hands your built app to the top-level `deploy` command of the unified [`prisma` CLI](https://www.npmjs.com/package/prisma) (`prisma deploy`, since `8.0.0-rc.8`; earlier versions used the removed `prisma composer` prefix and are not supported), running it under Bun. The action runs the repository's own `prisma` CLI, which the repository must carry as a devDependency: the CLI and the app must be on the same Composer version, and only the repository's lockfile can guarantee that. The action looks for it in the working directory and its parents up to the repository root, so a monorepo can install it at the root. A repository without it fails with an error that says so, unless it sets `prisma-version` (use an exact version: the npm `next` tag is not the newest release). Bun `1.3.10` or newer must be on the runner PATH — add `oven-sh/setup-bun@v2` before this action (it installs the latest by default). The generated Prisma deploy workflow includes that step automatically.
 
@@ -91,11 +128,12 @@ The credential resolves in order: an explicit `PRISMA_SERVICE_TOKEN` from the en
 | --- | --- | --- |
 | `build-command` | `npm run build` | Your build command, run verbatim. It runs in both modes, because destroy evaluates the built app to know what to remove. The exact value `none` skips the build phase in both modes, for repositories with no build script; an empty value keeps the default. |
 | `install-command` | auto | Detected from the lockfile: `npm ci` for `package-lock.json`, `bun install --frozen-lockfile` for a bun lockfile. Set this to override. pnpm and yarn are not supported yet. |
-| `module` | `module.ts` | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. |
+| `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, the repository deploys in [single-app mode](#deploying-a-repository-with-no-composer-module). |
+| `name` | empty | [Single-app mode](#deploying-a-repository-with-no-composer-module) only. The name to deploy under, which is also the name of the Project. Empty uses the `name` in `package.json`, else the folder name. With a Composer module the input is not used and the action logs a warning, because the module states its own name. |
 | `mode` | `deploy` | `deploy` or `destroy`. |
 | `environment` | derived | Empty derives the environment from the branch: the default branch deploys to production, any other branch name becomes the environment. `destroy` requires a resolved environment. On `prisma` 8.0.0-rc.30 and later the action passes it as `--environment`; earlier versions get `--stage`. |
 | `stage` | empty | The older name for `environment`, kept so existing workflows keep working. Setting both to different values fails the run. |
-| `prisma-version` | empty | Runs this `prisma` version via bunx when the repository has no `prisma` devDependency. Empty refuses to deploy such a repository. Repositories that carry the devDependency always deploy with their own installed version. |
+| `prisma-version` | empty | Runs this `prisma` version via bunx when the repository has no `prisma` devDependency. Empty refuses to deploy such a repository. Repositories that carry the devDependency always deploy with their own installed version. Single-app mode always runs this version through npx, and the newest release when the input is empty. |
 | `working-directory` | `.` | Where install, build, and deploy run. |
 | `api-url` | `https://api.prisma.io` | Prisma API base URL for the OIDC credential exchange. |
 
@@ -148,8 +186,12 @@ When a run has no credential, no `[report-stub]` log lines appear; the run is si
 
 Bun `1.3.10` or newer must be on the runner PATH. Add `oven-sh/setup-bun@v2` before this action step; it installs the latest Bun unless a pin (package.json's `packageManager`, a `.bun-version` file, or the step's `bun-version` input) says otherwise. Bun `1.3.9` and older omit Content-Length on the deploy's artifact upload, failing it with HTTP 411, so the action refuses to run on them with an error naming that bug. The generated Prisma deploy workflow adds the setup step for every project.
 
+Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
+
 ## Known limitations
 
+- `mode: destroy` refuses a repository with no Composer module. Delete the branch or the Service in the Prisma Console.
+- In single-app mode, the action reports the whole run as the deploy phase, because install and build run inside `prisma deploy`.
 - `mode: destroy` does not work against the current CLI: `prisma` up to at least `8.0.0-rc.33` has no `destroy` command, so the destroy invocation fails. Composer removes one environment through the `destroy` operation of `@prisma/composer/control` instead. The action keeps the mode and its invocation shape while the CLI's teardown story is settled. In practice, repositories connected through the Prisma Console get preview teardown from the platform's branch automation when a branch is deleted, without running this action.
 - Install detection covers npm and bun lockfiles. Repositories using pnpm or yarn need an explicit `install-command`, and deploys are not tested against them yet.
 - Workflow runs triggered from forks receive no OIDC token from GitHub, so they skip deploying unless a `PRISMA_SERVICE_TOKEN` secret is provided.
@@ -169,7 +211,7 @@ Branch names reach the action as environment variables and are passed to the `pr
 
 Plain Node with zero dependencies and no build step. Inputs arrive as `INPUT_*` environment variables; outputs and state go to `$GITHUB_OUTPUT` and `$GITHUB_STATE`.
 
-CI tests the action in three ways. Unit tests cover the scripts. A matrix runs the exact arguments the action passes against real `prisma` CLIs, including the npm `latest` tag. An end-to-end job runs the action itself (`uses: ./`) on the small app in `e2e/app`: it deploys to a new preview environment, checks the outputs and that the service answers, then destroys the environment. It runs once with the app's pinned versions and once moved to `prisma@latest`. The end-to-end job needs the `PRISMA_SERVICE_TOKEN` and `PRISMA_WORKSPACE_ID` secrets. A sweep step destroys `e2e-*` environments whose run has finished, which are ones an earlier run could not destroy. It fails only when such an environment is more than a day old. To remove one by hand, run `ENVIRONMENT=<name> bun scripts/destroy.ts` in `e2e/app` with `PRISMA_SERVICE_TOKEN` and `PRISMA_WORKSPACE_ID` set. The end-to-end job covers the `bun install` path with the app's own `prisma` devDependency. It does not cover `npm ci` or the `prisma-version` input. CI also runs every 6 hours. A failed or cancelled job on `main`, on a scheduled run, on a manual run or on a `prisma-released` dispatch posts to Slack through the `SLACK_WEBHOOK_URL` secret.
+CI tests the action in three ways. Unit tests cover the scripts. A matrix runs the exact arguments the action passes against real `prisma` CLIs, including the npm `latest` tag. An end-to-end job runs the action itself (`uses: ./`) on the small app in `e2e/app`: it deploys to a new preview environment, checks the outputs and that the service answers, then destroys the environment. It runs once with the app's pinned versions and once moved to `prisma@latest`. The end-to-end job needs the `PRISMA_SERVICE_TOKEN` and `PRISMA_WORKSPACE_ID` secrets. A sweep step destroys `e2e-*` environments whose run has finished, which are ones an earlier run could not destroy. It fails only when such an environment is more than a day old. To remove one by hand, run `ENVIRONMENT=<name> bun scripts/destroy.ts` in `e2e/app` with `PRISMA_SERVICE_TOKEN` and `PRISMA_WORKSPACE_ID` set. The end-to-end job covers the `bun install` path with the app's own `prisma` devDependency. It does not cover `npm ci` or the `prisma-version` input. A second end-to-end job runs the action on `e2e/single-app`, an app with no Composer module, with `prisma@latest`. The action cannot destroy that deploy, so each run deploys into a Project of its own, named `cloud-deploy-action-e2e-single-<run id>-<attempt>`, and deletes the Project afterwards. A pull request run deploys to an environment named after its branch, and a run on `main` deploys to production. The job also deletes such Projects whose run has finished, and fails only when one is more than a day old. To remove one by hand, run `prisma project delete <project id> --confirm <project id>`. CI also runs every 6 hours. A failed or cancelled job on `main`, on a scheduled run, on a manual run or on a `prisma-released` dispatch posts to Slack through the `SLACK_WEBHOOK_URL` secret.
 
 Publishing a `v1.x.y` release, or promoting a prerelease to one, moves the `v1` tag to the newest published `v1.x.y` release (`.github/workflows/major-tag.yml`). Publishing a prerelease never moves it. To move it by hand, run that workflow.
 

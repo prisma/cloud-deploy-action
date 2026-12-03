@@ -5,6 +5,7 @@ import {
   findLocalPrismaCli,
   isSupportedBunVersion,
   selectPrismaCliCommand,
+  singleAppCliCommand,
   takesEntryFlag,
   takesEnvironmentFlag,
 } from "../cli.mjs";
@@ -213,4 +214,34 @@ test("reports an empty version when the prisma package cannot be read", () => {
   mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
   writeFileSync(join(root, "node_modules", ".bin", "prisma"), "");
   assert.deepEqual(findLocalPrismaCli(root, root), { version: "" });
+});
+
+test("single-app mode runs the newest prisma CLI through npx, with no module and no project", () => {
+  assert.deepEqual(singleAppCliCommand("", ""), [
+    "npx",
+    ["--yes", "prisma@latest", "deploy"],
+    "single-app mode: prisma@latest (npx)",
+  ]);
+});
+
+test("single-app mode passes the name input as --name", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7", "my-shop")[1], [
+    "--yes",
+    "prisma@8.1.0",
+    "deploy",
+    "--name",
+    "my-shop",
+    "--environment",
+    "pr-7",
+  ]);
+});
+
+test("single-app mode passes the environment and the pinned version", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7")[1], [
+    "--yes",
+    "prisma@8.1.0",
+    "deploy",
+    "--environment",
+    "pr-7",
+  ]);
 });

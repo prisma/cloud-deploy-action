@@ -1,0 +1,8 @@
+{
+  "name": "cloud-deploy-action-e2e-single-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

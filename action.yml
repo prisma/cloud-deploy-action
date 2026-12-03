@@ -2,14 +2,17 @@ name: Deploy to Prisma Cloud
 description: Build and deploy your app to Prisma Cloud from GitHub Actions
 inputs:
   build-command:
-    description: Your build command, run verbatim in both modes; the exact value "none" skips the build phase
+    description: Your build command, run verbatim in both modes; the exact value "none" skips the build phase. Not used in single-app mode, where the Prisma CLI builds the Service
     default: npm run build
   install-command:
-    description: Empty auto-detects from the lockfile (npm ci or bun install --frozen-lockfile)
+    description: Empty auto-detects from the lockfile (npm ci or bun install --frozen-lockfile). Not used in single-app mode, where the Prisma CLI installs the dependencies
     default: ""
   module:
-    description: Path to your app's Composer module
-    default: module.ts
+    description: Path to your app's Composer module. Empty uses module.ts when it exists; a repository with no module.ts deploys in single-app mode
+    default: ""
+  name:
+    description: Single-app mode only. The name to deploy under, which is also the name of the Project. Empty uses the name in package.json, else the folder name. A Composer module states its own name
+    default: ""
   mode:
     description: deploy or destroy
     default: deploy
@@ -21,7 +24,7 @@ inputs:
     deprecationMessage: Use the environment input instead of stage.
     default: ""
   prisma-version:
-    description: Runs this prisma version via bunx when the repository has no prisma devDependency. Empty refuses to deploy such a repository, since the CLI must match the app's Composer version
+    description: Runs this prisma version via bunx when the repository has no prisma devDependency. Empty refuses to deploy such a repository, since the CLI must match the app's Composer version. Single-app mode always runs this version through npx, and the newest one when empty
     default: ""
   working-directory:
     description: Where install, build, and deploy run
