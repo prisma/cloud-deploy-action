@@ -10,7 +10,9 @@ import { selectBuildCommand } from "./build.mjs";
 import {
   MINIMUM_BUN_VERSION,
   composerArguments,
+  deploysWithoutComposerModule,
   findLocalPrismaCli,
+  hasPrismaConfig,
   isSupportedBunVersion,
   selectPrismaCliCommand,
   singleAppCliCommand,
@@ -254,6 +256,11 @@ if (!singleApp && input("name")) {
   log("::warning::the name input is only used in single-app mode; a Composer module states its own name");
 }
 
+const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
+// The CLI reads prisma.config.ts before it runs a command, and the file imports
+// the repository's own packages. So single-app mode installs first when there is one.
+const singleAppWithConfig = singleApp && hasPrismaConfig(workdir, repositoryRoot);
+
 const installCommand = (() => {
   const explicit = input("install-command");
   if (explicit) return explicit;
@@ -261,6 +268,9 @@ const installCommand = (() => {
     return "bun install --frozen-lockfile";
   }
   if (existsSync(join(workdir, "package-lock.json"))) return "npm ci";
+  // Composer mode runs the CLI under Bun and does not support these two.
+  if (singleAppWithConfig && existsSync(join(workdir, "pnpm-lock.yaml"))) return "pnpm install --frozen-lockfile";
+  if (singleAppWithConfig && existsSync(join(workdir, "yarn.lock"))) return "yarn install --frozen-lockfile";
   return null;
 })();
 if (!singleApp && !installCommand) {
@@ -318,23 +328,31 @@ if (buildId) {
 
 let cliCommand;
 if (singleApp) {
-  // The CLI installs and builds the repository, so the action runs neither.
-  if (input("install-command")) {
-    log("::warning::the install-command input is not used in single-app mode; the Prisma CLI installs and builds the Service");
+  // The CLI installs and builds the repository, so the action runs neither, except the install a config file needs.
+  if (input("install-command") && !singleAppWithConfig) {
+    log("::warning::the install-command input is not used in single-app mode without a prisma.config.ts; the Prisma CLI installs and builds the Service");
   }
   // action.yml gives build-command the default "npm run build", so only another value shows that the user set it.
   if (input("build-command") && input("build-command") !== "npm run build") {
     log("::warning::the build-command input is not used in single-app mode; the Prisma CLI builds the Service");
   }
-  // No repository lockfile pins the CLI in this mode, so an unpinned run takes whatever release is newest that day.
-  if (!prismaVersion) {
+  let localVersion = null;
+  if (singleAppWithConfig && installCommand) {
+    await runPhase("install", installCommand);
+    const localCli = prismaVersion ? null : findLocalPrismaCli(workdir, repositoryRoot);
+    if (localCli && deploysWithoutComposerModule(localCli.version)) localVersion = localCli.version;
+  } else if (singleAppWithConfig) {
+    log(`::warning::found a prisma.config.ts but no lockfile in ${workdir}, so the repository's packages are not installed and the Prisma CLI may fail to read the file; set the install-command input`);
+  }
+  // Without the repository's own CLI, no lockfile pins the version, so an unpinned run takes whatever release is newest that day.
+  if (localVersion === null && !prismaVersion) {
     log("::warning::running prisma@latest: set the prisma-version input to an exact version, so that a new CLI release cannot change a deploy unseen");
   }
-  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"));
+  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
 } else {
   await runPhase("install", installCommand);
 
-  const localCli = findLocalPrismaCli(workdir, resolve(process.env.GITHUB_WORKSPACE ?? "."));
+  const localCli = findLocalPrismaCli(workdir, repositoryRoot);
   const hasLocalBin = localCli !== null;
   if (!hasLocalBin && !prismaVersion) {
     await fail(
