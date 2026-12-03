@@ -10,8 +10,10 @@ import { selectBuildCommand } from "./build.mjs";
 import {
   MINIMUM_BUN_VERSION,
   composerArguments,
+  deploysWithoutComposerModule,
   findLocalPrismaCli,
   isSupportedBunVersion,
+  nearestDirectoryWith,
   selectPrismaCliCommand,
   singleAppCliCommand,
 } from "./cli.mjs";
@@ -118,7 +120,7 @@ async function failEarly(failingStep, errorText) {
   process.exit(1);
 }
 
-async function runPhase(phase, command, args, capture = false) {
+async function runPhase(phase, command, args, capture = false, cwd = workdir) {
   const serverPhase = mapPhase(phase);
   log(`::group::${phase}`);
   if (reporter && buildId) {
@@ -133,7 +135,7 @@ async function runPhase(phase, command, args, capture = false) {
   // String commands come from the consuming repo's own workflow inputs and
   // run through a shell verbatim; argv arrays never touch a shell, so
   // event-controlled values like the environment name cannot inject.
-  const result = await runCommand(command, args, { cwd: workdir, capture });
+  const result = await runCommand(command, args, { cwd, capture });
   log("::endgroup::");
   if (result.status !== 0) {
     const error =
@@ -254,13 +256,26 @@ if (!singleApp && input("name")) {
   log("::warning::the name input is only used in single-app mode; a Composer module states its own name");
 }
 
+const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
+// The CLI reads prisma.config.ts before it runs a command, and the file imports
+// the repository's own packages. So single-app mode installs first when there is one.
+const singleAppWithConfig =
+  singleApp && nearestDirectoryWith(["prisma.config.ts"], workdir, repositoryRoot) !== null;
+// The CLI also reads a config file above the working directory, which imports the packages of the folder with the lockfile.
+const lockfileDir = singleAppWithConfig
+  ? (nearestDirectoryWith(["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"], workdir, repositoryRoot) ?? workdir)
+  : workdir;
+
 const installCommand = (() => {
   const explicit = input("install-command");
   if (explicit) return explicit;
-  if (existsSync(join(workdir, "bun.lock")) || existsSync(join(workdir, "bun.lockb"))) {
+  if (existsSync(join(lockfileDir, "bun.lock")) || existsSync(join(lockfileDir, "bun.lockb"))) {
     return "bun install --frozen-lockfile";
   }
-  if (existsSync(join(workdir, "package-lock.json"))) return "npm ci";
+  if (existsSync(join(lockfileDir, "package-lock.json"))) return "npm ci";
+  // Composer mode runs the CLI under Bun and does not support these two.
+  if (singleAppWithConfig && existsSync(join(lockfileDir, "pnpm-lock.yaml"))) return "pnpm install --frozen-lockfile";
+  if (singleAppWithConfig && existsSync(join(lockfileDir, "yarn.lock"))) return "yarn install --frozen-lockfile";
   return null;
 })();
 if (!singleApp && !installCommand) {
@@ -318,23 +333,32 @@ if (buildId) {
 
 let cliCommand;
 if (singleApp) {
-  // The CLI installs and builds the repository, so the action runs neither.
-  if (input("install-command")) {
-    log("::warning::the install-command input is not used in single-app mode; the Prisma CLI installs and builds the Service");
+  // The CLI installs and builds the repository, so the action runs neither, except the install a config file needs.
+  if (input("install-command") && !singleAppWithConfig) {
+    log("::warning::the install-command input is not used in single-app mode without a prisma.config.ts; the Prisma CLI installs and builds the Service");
   }
   // action.yml gives build-command the default "npm run build", so only another value shows that the user set it.
   if (input("build-command") && input("build-command") !== "npm run build") {
     log("::warning::the build-command input is not used in single-app mode; the Prisma CLI builds the Service");
   }
-  // No repository lockfile pins the CLI in this mode, so an unpinned run takes whatever release is newest that day.
-  if (!prismaVersion) {
+  let localVersion = null;
+  if (singleAppWithConfig && installCommand) {
+    // The install-command input runs in the working directory, as it does for a Composer module.
+    await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
+    const localCli = prismaVersion ? null : findLocalPrismaCli(workdir, repositoryRoot);
+    if (localCli && deploysWithoutComposerModule(localCli.version)) localVersion = localCli.version;
+  } else if (singleAppWithConfig) {
+    log(`::warning::found a prisma.config.ts but no lockfile from ${workdir} up to the repository root, so the repository's packages are not installed and the Prisma CLI may fail to read the file; set the install-command input`);
+  }
+  // Without the repository's own CLI, no lockfile pins the version, so an unpinned run takes whatever release is newest that day.
+  if (localVersion === null && !prismaVersion) {
     log("::warning::running prisma@latest: set the prisma-version input to an exact version, so that a new CLI release cannot change a deploy unseen");
   }
-  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"));
+  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
 } else {
   await runPhase("install", installCommand);
 
-  const localCli = findLocalPrismaCli(workdir, resolve(process.env.GITHUB_WORKSPACE ?? "."));
+  const localCli = findLocalPrismaCli(workdir, repositoryRoot);
   const hasLocalBin = localCli !== null;
   if (!hasLocalBin && !prismaVersion) {
     await fail(

@@ -82,6 +82,33 @@ export function takesEnvironmentFlag(version) {
 }
 
 /**
+ * Whether this `prisma` CLI deploys a repository with no Composer module.
+ * 8.0.0-rc.37 is the first that does.
+ *
+ * @param {string} version - e.g. "8.0.0-rc.37".
+ * @returns {boolean}
+ */
+export function deploysWithoutComposerModule(version) {
+  return isAtLeastRc(version, 37);
+}
+
+/**
+ * The nearest directory, from `workdir` up to `root`, that holds a file with
+ * one of `names`. Null when none does.
+ *
+ * @param {string[]} names
+ * @param {string} workdir
+ * @param {string} root - The repository root; the search does not go above it.
+ * @returns {string | null}
+ */
+export function nearestDirectoryWith(names, workdir, root) {
+  for (let dir = workdir; ; dir = dirname(dir)) {
+    if (names.some((name) => existsSync(join(dir, name)))) return dir;
+    if (dirname(dir) === dir || relative(root, dir) === "") return null;
+  }
+}
+
+/**
  * The `prisma` CLI `bun run` finds from `workdir`: the nearest
  * node_modules/.bin/prisma in `workdir` or a parent, up to `root`, so a
  * monorepo package finds the CLI hoisted to the repository root. Null when
@@ -150,27 +177,30 @@ export const SINGLE_APP_PRISMA_VERSION = "latest";
  * Returns [cmd, args, logLabel] for deploying a repository with no Composer
  * module. The CLI runs under Node.js through npx, so the repository's own
  * install and build commands run under the Node.js the workflow set up, not
- * under Bun's `node` shim. The action has not installed the repository's
- * dependencies, so there is no local CLI to prefer. The CLI deploys into the
- * Project that has the Service's name. A Composer module states that name
- * itself; here it is the `name` input, else what the CLI reads from package.json.
+ * under Bun's `node` shim. The CLI deploys into the Project that has the
+ * Service's name. A Composer module states that name itself; here it is the
+ * `name` input, else what the CLI reads from package.json.
+ *
+ * `localVersion` is the version of the repository's own installed CLI, when
+ * the action installed the repository and that CLI is to run. A config file is
+ * built with the repository's copy of the Prisma packages, so the CLI from the
+ * same install must read it.
  *
  * @param {string} prismaVersion - The prisma-version input; empty uses SINGLE_APP_PRISMA_VERSION.
  * @param {string} environment - Empty for production.
  * @param {string} name - The name input; empty lets the CLI choose the name.
+ * @param {string | null} [localVersion] - Null runs a CLI fetched by npx.
  * @returns {[string, string[], string]}
  */
-export function singleAppCliCommand(prismaVersion, environment, name) {
+export function singleAppCliCommand(prismaVersion, environment, name, localVersion = null) {
+  const deploy = ["deploy", ...(name ? ["--name", name] : []), ...(environment ? ["--environment", environment] : [])];
+  if (localVersion !== null) {
+    return [
+      "npx",
+      ["--no-install", "prisma", ...deploy],
+      `single-app mode: the repository's own prisma ${localVersion} (npx --no-install)`,
+    ];
+  }
   const version = prismaVersion || SINGLE_APP_PRISMA_VERSION;
-  return [
-    "npx",
-    [
-      "--yes",
-      `prisma@${version}`,
-      "deploy",
-      ...(name ? ["--name", name] : []),
-      ...(environment ? ["--environment", environment] : []),
-    ],
-    `single-app mode: prisma@${version} (npx)`,
-  ];
+  return ["npx", ["--yes", `prisma@${version}`, ...deploy], `single-app mode: prisma@${version} (npx)`];
 }

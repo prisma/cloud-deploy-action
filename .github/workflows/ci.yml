@@ -158,12 +158,23 @@ jobs:
         run: bun scripts/sweep.ts
 
   e2e-single-app:
-    name: The action deploys a repository with no Composer module
+    name: The action deploys a repository with no Composer module, ${{ matrix.name }}
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: and no config file
+            app: single-app
+            id: plain
+          # The action installs first, then runs the app's own prisma from its lockfile.
+          - name: with a prisma.config.ts
+            app: single-app-config
+            id: config
     permissions:
       contents: read
       # The sweep reads whether the run that made a Project has finished.
@@ -171,7 +182,7 @@ jobs:
     env:
       # The action cannot destroy a deploy with no Composer module, so each run
       # deploys into a Project of its own and deletes that Project afterwards.
-      PROJECT: cloud-deploy-action-e2e-single-${{ github.run_id }}-${{ github.run_attempt }}
+      PROJECT: cloud-deploy-action-e2e-single-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # No Bun: the action runs the CLI under Node.js in this mode.
@@ -179,7 +190,7 @@ jobs:
         with:
           node-version: 24
       - name: Give the app a body only this run has
-        run: printf '{"project":"%s"}' "$PROJECT" > e2e/single-app/run.json
+        run: printf '{"project":"%s"}' "$PROJECT" > "e2e/${{ matrix.app }}/run.json"
       # No environment input: a pull request run deploys to an environment named
       # after its branch, and a run on main deploys to production.
       - name: Deploy with the action
@@ -191,7 +202,7 @@ jobs:
           # The deploy creates the Project, which needs a region. Same as e2e/app.
           PRISMA_REGION: us-east-1
         with:
-          working-directory: e2e/single-app
+          working-directory: e2e/${{ matrix.app }}
           name: ${{ env.PROJECT }}
       - name: Check the action's outputs and the deployed service
         env:

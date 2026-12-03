@@ -1,0 +1,8 @@
+{
+  "name": "cloud-deploy-action-e2e-single-app-config",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "prisma": "8.0.0-rc.39"
+  }
+}
