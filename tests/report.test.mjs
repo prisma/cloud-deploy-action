@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { failurePatch, guardReport, makeReporter, mapPhase, reportEarlyFailure } from "../report.mjs";
+import { failureErrorCommand, failurePatch, guardReport, makeReporter, mapPhase, reportEarlyFailure } from "../report.mjs";
 
 const API_URL = "https://api.example.test";
 const TOKEN = "tok-test";
@@ -292,6 +292,32 @@ test("failurePatch sends the full report when the build has no failure details",
   const patch = failurePatch({ failingStep: null, errorMessage: null }, "deploy", "exited with status 2");
   assert.deepEqual(patch, { state: "failed", failingStep: "deploy", errorMessage: "exited with status 2" });
   assert.deepEqual(failurePatch(null, "deploy", "x"), { state: "failed", failingStep: "deploy", errorMessage: "x" });
+});
+
+// --- failureErrorCommand ---
+
+test("failureErrorCommand names the CLI's own failure when the build carries one", () => {
+  const existing = {
+    failingStep: "DEPLOY.SERVICE_INSTALL_FAILED",
+    errorMessage: "Install failed: bun install --frozen-lockfile",
+  };
+  assert.equal(
+    failureErrorCommand(existing, "deploy", "npx --yes prisma@latest deploy exited with status 2"),
+    "::error title=DEPLOY.SERVICE_INSTALL_FAILED::Install failed: bun install --frozen-lockfile",
+  );
+});
+
+test("failureErrorCommand keeps a multi-line message on one line", () => {
+  const existing = { failingStep: "deploy", errorMessage: "100% failed\nsee above" };
+  assert.equal(failureErrorCommand(existing, "deploy", "x"), "::error title=deploy::100%25 failed%0Asee above");
+});
+
+test("failureErrorCommand falls back to the step's exit text when the build has no failure", () => {
+  assert.equal(
+    failureErrorCommand({ failingStep: null, errorMessage: null }, "deploy", "exited with status 2"),
+    "::error::deploy failed: exited with status 2",
+  );
+  assert.equal(failureErrorCommand(null, "build", "exited with status 1"), "::error::build failed: exited with status 1");
 });
 
 // --- reportEarlyFailure ---

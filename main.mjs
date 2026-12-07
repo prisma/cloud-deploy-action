@@ -20,7 +20,7 @@ import {
 import { resolveCredential } from "./credentials.mjs";
 import { deployedUrlsFromOutput, deployedUrlsFromReport } from "./deployment.mjs";
 import { readRunReport, renderJobSummary } from "./summary.mjs";
-import { failurePatch, guardReport, makeReporter, mapPhase, reportEarlyFailure } from "./report.mjs";
+import { failureErrorCommand, failurePatch, guardReport, makeReporter, mapPhase, reportEarlyFailure } from "./report.mjs";
 import { runCommand } from "./run.mjs";
 
 // Synchronous stdout keeps ::group:: markers ordered around child output,
@@ -82,8 +82,9 @@ async function reportUpdate(patch, label) {
 // records the outcome, then exits non-zero. On the deploy/destroy phase the
 // Prisma CLI reports its own, more precise failure first; failurePatch keeps it.
 async function fail(failingStep, errorText) {
+  let existing = null;
   if (reporter && buildId) {
-    const existing =
+    existing =
       failingStep === mode
         ? await guardReport(() => reporter.get(buildId), "read before failed", log)
         : null;
@@ -95,7 +96,7 @@ async function fail(failingStep, errorText) {
     if (result !== null) log("report: failed");
   }
   finish("failed", { cause: `${failingStep} failed: ${errorText}` });
-  log(`::error::${failingStep} failed: ${errorText}`);
+  log(failureErrorCommand(existing, failingStep, errorText));
   process.exit(1);
 }
 
