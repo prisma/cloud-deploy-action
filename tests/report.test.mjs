@@ -312,6 +312,14 @@ test("failureErrorCommand keeps a multi-line message on one line", () => {
   assert.equal(failureErrorCommand(existing, "deploy", "x"), "::error title=deploy::100%25 failed%0Asee above");
 });
 
+test("failureErrorCommand escapes the delimiters in the title, and leaves it out when the build has none", () => {
+  assert.equal(
+    failureErrorCommand({ failingStep: "DEPLOY.X, y: z", errorMessage: "m" }, "deploy", "x"),
+    "::error title=DEPLOY.X%2C y%3A z::m",
+  );
+  assert.equal(failureErrorCommand({ failingStep: null, errorMessage: "m" }, "deploy", "x"), "::error::m");
+});
+
 test("failureErrorCommand falls back to the step's exit text when the build has no failure", () => {
   assert.equal(
     failureErrorCommand({ failingStep: null, errorMessage: null }, "deploy", "exited with status 2"),
