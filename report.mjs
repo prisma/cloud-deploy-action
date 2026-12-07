@@ -57,10 +57,8 @@ export function failurePatch(existing, failingStep, errorText) {
 }
 
 /**
- * The workflow command that marks a failed step as an error. When the Prisma
- * CLI already reported its own failure on the build, the line carries that
- * error code and message, because GitHub keeps only marked lines in a job's
- * error lines and the step's exit status does not say why it failed.
+ * The ::error line for a failed step. It names the failure the Prisma CLI
+ * reported on the build, because the step's exit status does not say why.
  */
 export function failureErrorCommand(existing, failingStep, errorText) {
   if (!existing?.errorMessage) return `::error::${failingStep} failed: ${errorText}`;

@@ -307,15 +307,10 @@ test("failureErrorCommand names the CLI's own failure when the build carries one
   );
 });
 
-test("failureErrorCommand keeps a multi-line message on one line", () => {
-  const existing = { failingStep: "deploy", errorMessage: "100% failed\nsee above" };
-  assert.equal(failureErrorCommand(existing, "deploy", "x"), "::error title=deploy::100%25 failed%0Asee above");
-});
-
-test("failureErrorCommand escapes the delimiters in the title, and leaves it out when the build has none", () => {
+test("failureErrorCommand escapes the message and the title, and leaves out a missing title", () => {
   assert.equal(
-    failureErrorCommand({ failingStep: "DEPLOY.X, y: z", errorMessage: "m" }, "deploy", "x"),
-    "::error title=DEPLOY.X%2C y%3A z::m",
+    failureErrorCommand({ failingStep: "DEPLOY.X, y: z", errorMessage: "100% failed\nsee above" }, "deploy", "x"),
+    "::error title=DEPLOY.X%2C y%3A z::100%25 failed%0Asee above",
   );
   assert.equal(failureErrorCommand({ failingStep: null, errorMessage: "m" }, "deploy", "x"), "::error::m");
 });
