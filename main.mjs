@@ -157,7 +157,13 @@ const workdir = resolve(process.env.GITHUB_WORKSPACE ?? ".", input("working-dire
 const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
 const hasModule = Boolean(input("module")) || existsSync(join(workdir, modulePath));
 // Without a module file, a Composer app can be written in prisma.config.ts, which the CLI then reads.
-const deployConfig = hasModule ? null : findDeployConfig(workdir, repositoryRoot);
+let deployConfig = null;
+let deployConfigError = "";
+try {
+  deployConfig = hasModule ? null : findDeployConfig(workdir, repositoryRoot);
+} catch (error) {
+  deployConfigError = error.message;
+}
 // Single-app mode: the repository has no Composer app. The Prisma CLI works
 // out how to build and start the Service, builds it, and deploys it.
 const singleApp = !hasModule && deployConfig === null;
@@ -184,13 +190,6 @@ process.env.PRISMA_COMPOSER_REPORT_FILE ||= join(process.env.RUNNER_TEMP || tmpd
 // The CLI resolves a relative path against its cwd, which is workdir.
 const reportPath = resolve(workdir, process.env.PRISMA_COMPOSER_REPORT_FILE);
 
-log(
-  singleApp
-    ? `prisma-deploy: mode=${mode} single-app mode (no Composer module, and no deploy section in a prisma.config.ts) working-directory=${workdir}`
-    : deployConfig
-      ? `prisma-deploy: mode=${mode} Composer app in the ${deployConfig.section} section of ${relative(repositoryRoot, deployConfig.path)} (no ${modulePath}) working-directory=${workdir}`
-      : `prisma-deploy: mode=${mode} module=${modulePath} working-directory=${workdir}`,
-);
 // Every exit path leaves valid JSON for fromJSON(); a deploy overwrites it (last write wins).
 setOutput("urls", "{}");
 
@@ -208,6 +207,17 @@ const explicitEnvironment = input("environment") || input("stage");
 // The default branch deploys to production; every other branch deploys to an
 // environment named after it.
 const environment = explicitEnvironment || (branch === defaultBranch ? "" : branch);
+
+if (deployConfigError) {
+  await failEarly("config", deployConfigError);
+}
+log(
+  singleApp
+    ? `prisma-deploy: mode=${mode} single-app mode (no Composer module, and no deploy section in a prisma.config.ts) working-directory=${workdir}`
+    : deployConfig
+      ? `prisma-deploy: mode=${mode} Composer app in the ${deployConfig.section} section of ${relative(repositoryRoot, deployConfig.path)} (no ${modulePath}) working-directory=${workdir}`
+      : `prisma-deploy: mode=${mode} module=${modulePath} working-directory=${workdir}`,
+);
 if (input("environment") && input("stage") && input("environment") !== input("stage")) {
   await failEarly(
     "config",

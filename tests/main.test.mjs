@@ -411,6 +411,16 @@ test("an app in the deploy section of a prisma.config.ts above the working direc
   assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
 });
 
+test("a prisma.config.ts chain the action cannot follow fails the run before any install", () => {
+  const { result, outputs } = runMain(COMPOSER_INPUTS, OFFLINE, {
+    files: { "prisma.config.ts": "export default definePrismaConfig({ parent: \"./gone.config.ts\" });" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(outputs, /^outcome=failed$/m);
+  assert.match(result.stdout, /::error::config failed: cannot read .*gone\.config\.ts, a file in the prisma\.config\.ts chain/);
+  assert.doesNotMatch(result.stdout, /::group::install/);
+});
+
 test("a prisma.config.ts with only orm and service sections deploys in single-app mode", () => {
   const config = `import { defineConfig as orm } from "@prisma/orm-postgres/config";
 import { definePrismaConfig } from "prisma/config";
