@@ -138,7 +138,9 @@ The action chooses the mode this way:
 2. Otherwise, a `prisma.config.ts` in the working directory or a folder above it, up to the repository root, has a `deploy` section, or a `composer` section (its former name): the action runs `prisma deploy` with no `--entry`. This is the file the CLI reads.
 3. Otherwise, the action runs in [single-app mode](#deploying-a-repository-with-no-composer-module). A config with only `orm`, `service` or other sections stays in this mode.
 
-The action reads `prisma.config.ts` as text, because the dependencies are not installed yet. It recognises the section written as `deploy: …` or `composer: …`, outside comments and strings. It does not recognise a quoted key (`"deploy": …`) or the shorthand `{ deploy }`. The first log line names the mode and the file.
+The action reads `prisma.config.ts` as text, because the dependencies are not installed yet. It recognises the section written as `deploy: …` or `composer: …` at the top level of the object passed to `definePrismaConfig(…)`, or, without that call, of the object after `export default`. A key with either name inside another section, or in another object of the file, does not count. Neither does a key in a comment or a string, a quoted key (`"deploy": …`), or the shorthand `{ deploy }`. A file that cannot be read counts as having no section. When the working directory is outside the repository, the action reads no `prisma.config.ts`. The first log line names the mode and the file.
+
+The install runs where the lockfile is: in the working directory, or else in the nearest folder above it, up to the repository root. An `install-command` input runs in the working directory.
 
 Deploy targets follow your branches:
 

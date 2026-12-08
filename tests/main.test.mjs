@@ -428,3 +428,17 @@ export default definePrismaConfig({
   assert.match(result.stdout, /^prisma-deploy: mode=deploy single-app mode /m);
   assert.deepEqual(npxArgs(dir), ["--no-install", "prisma", "deploy", "--environment", "feat-x"]);
 });
+
+test("an app in prisma.config.ts installs where the lockfile is when it is above the working directory", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, "build-command": "echo built", "working-directory": "apps/web" },
+    OFFLINE,
+    {
+      files: { "prisma.config.ts": APP_IN_CONFIG("deploy"), "package-lock.json": "", "apps/web/package.json": "{}" },
+      bins: { bun: BUN_DEPLOYS, npm: installsPrisma("8.0.0-rc.42") },
+    },
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci\n.*\/workspace\n$/);
+  assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
+});

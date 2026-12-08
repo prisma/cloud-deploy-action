@@ -67,4 +67,15 @@ for (const bin of bins) {
     }
     assert.doesNotMatch(output, REJECTED_ARGUMENTS, `prisma ${args.join(" ")}\n${output}`);
   });
+
+  test(`prisma ${version} accepts the destroy arguments for an app in prisma.config.ts`, (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
+    const args = composerArguments("destroy", null, "pr-7", version);
+    const output = run(bin, args, cwd);
+    if (/CLI\.UNKNOWN_COMMAND/.test(output)) {
+      t.skip(`prisma ${version} has no destroy command (README: Known limitations)`);
+      return;
+    }
+    assert.doesNotMatch(output, REJECTED_ARGUMENTS, `prisma ${args.join(" ")}\n${output}`);
+  });
 }

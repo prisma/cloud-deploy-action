@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * Returns [cmd, args, logLabel] for running the Composer command family of
@@ -113,34 +113,62 @@ export function nearestDirectoryWith(names, workdir, root) {
  * "composer", its former name. Null when the file has neither.
  *
  * The file is read as text, because it imports packages that are not
- * installed yet. Comments and string literals are ignored. The key counts in
- * the form `deploy: …` or `composer: …`; a quoted key and the shorthand
- * `{ deploy }` do not. The key's depth is not checked, because no other
- * section of the config has a key with either name.
+ * installed yet. Comments and string literals are ignored. Only a top-level
+ * key of the object passed to `definePrismaConfig(…)`, or else of the object
+ * after `export default`, counts, in the form `deploy: …` or `composer: …`;
+ * a quoted key and the shorthand `{ deploy }` do not.
  *
  * @param {string} source - The text of a prisma.config.ts.
  * @returns {"deploy" | "composer" | null}
  */
 export function deploySection(source) {
-  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, " ");
-  return code.match(/(?:^|[{,])\s*(deploy|composer)\s*:/m)?.[1] ?? null;
+  const code = source.replace(
+    /\/\*[\s\S]*?\*\/|\/\/.*|'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|`(?:\\[\s\S]|[^`\\])*`/g,
+    " ",
+  );
+  const config =
+    code.match(/\bdefinePrismaConfig\s*\(\s*\{/) ?? code.match(/\bexport\s+default\s+(?:[\w$.]+\s*\(\s*)?\{/);
+  if (!config) return null;
+
+  let depth = 0;
+  let topLevel = "";
+  for (const char of code.slice(config.index + config[0].length - 1)) {
+    if ("{[(".includes(char)) {
+      depth++;
+      if (depth === 1) topLevel += char;
+    } else if ("}])".includes(char)) {
+      depth--;
+      if (depth === 0) break;
+    } else if (depth === 1) {
+      topLevel += char;
+    }
+  }
+  return topLevel.match(/[{,]\s*(deploy|composer)\s*:/)?.[1] ?? null;
 }
 
 /**
  * The prisma.config.ts that `prisma deploy` reads its Composer app from when
  * it gets no `--entry`: the nearest one, from `workdir` up to `root`, that has
- * a `deploy` or `composer` section. Null when none has.
+ * a `deploy` or `composer` section. Null when none has, and when `workdir` is
+ * not inside `root`. A file that cannot be read counts as having no section.
  *
  * @param {string} workdir
  * @param {string} root - The repository root; the search does not go above it.
  * @returns {{ path: string, section: "deploy" | "composer" } | null}
  */
 export function findDeployConfig(workdir, root) {
+  const fromRoot = relative(root, workdir);
+  if (fromRoot.split(sep)[0] === ".." || isAbsolute(fromRoot)) return null;
+
   for (let dir = workdir; ; dir = dirname(dir)) {
     const path = join(dir, "prisma.config.ts");
-    const section = existsSync(path) ? deploySection(readFileSync(path, "utf8")) : null;
+    let source = null;
+    try {
+      source = readFileSync(path, "utf8");
+    } catch {}
+    const section = source === null ? null : deploySection(source);
     if (section) return { path, section };
-    if (dirname(dir) === dir || relative(root, dir) === "") return null;
+    if (relative(root, dir) === "") return null;
   }
 }
 

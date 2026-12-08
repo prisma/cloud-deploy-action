@@ -345,3 +345,57 @@ test("the deploy config is the nearest prisma.config.ts with a Composer app, up 
   writeFileSync(join(pkg, "prisma.config.ts"), "export default definePrismaConfig({ composer: composer({}) });");
   assert.deepEqual(findDeployConfig(pkg, repo), { path: join(pkg, "prisma.config.ts"), section: "composer" });
 });
+
+test("a deploy or composer key nested inside another section does not count", () => {
+  const source = `export default definePrismaConfig({
+  orm: orm({ composer: true }),
+  service: { start: "node server.js", deploy: "node scripts/deploy.js" },
+  tags: [{ deploy: 1 }],
+});
+`;
+  assert.equal(deploySection(source), null);
+});
+
+test("a deploy key outside the exported config does not count", () => {
+  const source = `const commands = { deploy: "node server.js" };
+export default definePrismaConfig({
+  service: { start: commands.deploy },
+});
+`;
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection('const scripts = { deploy: "x" };\nexport default { service: { start: "node server.js" } };'), null);
+});
+
+test("finds the deploy section of a config assigned first, or exported as a plain object", () => {
+  assert.equal(deploySection("const config = definePrismaConfig({ deploy: defineConfig({}) });\nexport default config;"), "deploy");
+  assert.equal(deploySection("export default { orm: orm({}), composer: composer({}) };"), "composer");
+  assert.equal(deploySection("export default { orm: orm({}), composer: composer({}) } satisfies PrismaConfig;"), "composer");
+});
+
+test("a string continued onto the next line with a backslash is ignored as a whole", () => {
+  const source = 'export default definePrismaConfig({\n  service: svc,\n  note: "first line,\\\n  deploy: still the string",\n});\n';
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection(`${source.slice(0, -4)}\n  deploy: defineConfig({}),\n});\n`), "deploy");
+});
+
+test("a prisma.config.ts that cannot be read counts as having no Composer app", () => {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const pkg = join(repo, "apps", "web");
+  mkdirSync(join(pkg, "prisma.config.ts"), { recursive: true });
+  assert.equal(findDeployConfig(pkg, repo), null);
+
+  writeFileSync(join(repo, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(repo, "prisma.config.ts"), section: "deploy" });
+});
+
+test("a working directory outside the repository root reads no prisma.config.ts", () => {
+  const root = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const repo = join(root, "repo");
+  const other = join(root, "other");
+  mkdirSync(repo);
+  mkdirSync(other);
+  writeFileSync(join(root, "prisma.config.ts"), APP_IN_CONFIG);
+  writeFileSync(join(other, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.equal(findDeployConfig(other, repo), null);
+  assert.equal(findDeployConfig(root, repo), null);
+});

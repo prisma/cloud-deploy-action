@@ -269,7 +269,7 @@ if (!singleApp && input("name")) {
 const singleAppWithConfig =
   singleApp && nearestDirectoryWith(["prisma.config.ts"], workdir, repositoryRoot) !== null;
 // The CLI also reads a config file above the working directory, which imports the packages of the folder with the lockfile.
-const lockfileDir = singleAppWithConfig
+const lockfileDir = singleAppWithConfig || deployConfig
   ? (nearestDirectoryWith(["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"], workdir, repositoryRoot) ?? workdir)
   : workdir;
 
@@ -288,7 +288,7 @@ const installCommand = (() => {
 if (!singleApp && !installCommand) {
   await failEarly(
     "install",
-    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${workdir} (pnpm/yarn are out of scope); set the install-command input`,
+    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${deployConfig ? `${workdir} or a folder above it` : workdir} (pnpm/yarn are out of scope); set the install-command input`,
   );
 }
 
@@ -363,7 +363,7 @@ if (singleApp) {
   }
   cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
 } else {
-  await runPhase("install", installCommand);
+  await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
 
   const localCli = findLocalPrismaCli(workdir, repositoryRoot);
   const hasLocalBin = localCli !== null;
