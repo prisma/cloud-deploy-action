@@ -130,7 +130,7 @@ test("refuses to deploy a repository without a prisma CLI when no prisma-version
 test("a repository with no module file deploys in single-app mode, with no install or build phase of its own", () => {
   const { result, outputs, dir } = runMain(OFFLINE_INPUTS, OFFLINE, SINGLE_APP);
   assert.equal(result.status, 0, result.stdout);
-  assert.match(result.stdout, /^prisma-deploy: mode=deploy single-app mode \(no Composer module\)/m);
+  assert.match(result.stdout, /^prisma-deploy: mode=deploy single-app mode \(no Composer module, and no deploy section in a prisma\.config\.ts\)/m);
   assert.doesNotMatch(result.stdout, /::group::install|::group::build/);
   assert.deepEqual(readFileSync(join(dir, "npx-args"), "utf8").trim().split("\n"), [
     "--yes",
@@ -338,4 +338,117 @@ test("single-app mode warns when the prisma version is not pinned, and not when 
 
   const pinned = runMain({ ...OFFLINE_INPUTS, "prisma-version": "8.0.0" }, OFFLINE, SINGLE_APP);
   assert.doesNotMatch(pinned.result.stdout, /::warning::running prisma@latest/);
+});
+
+// A stub `bun` that reports a supported version, and otherwise records its
+// arguments and prints the result line, as `bun run --bun prisma deploy` does.
+const BUN_DEPLOYS = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 1.3.13; exit 0; fi
+printf '%s\\n' "$@" > "$RUNNER_TEMP/bun-args"
+cat <<'RESULT'
+${RESULT_LINE}
+RESULT
+`;
+const composerApp = (files) => ({
+  files: {
+    "package.json": "{}",
+    "node_modules/.bin/prisma": "",
+    "node_modules/prisma/package.json": '{"version":"8.0.0-rc.42"}',
+    ...files,
+  },
+  bins: { bun: BUN_DEPLOYS, npx: NPX_DEPLOYS },
+});
+const COMPOSER_INPUTS = { ...OFFLINE_INPUTS, "install-command": "true", "build-command": "echo built" };
+const APP_IN_CONFIG = (section) => `import { appRoot } from "@prisma/composer";
+import { defineConfig } from "@prisma/composer/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  ${section}: defineConfig({
+    app: appRoot("shop", ({ provision }) => {}),
+  }),
+});
+`;
+const bunArgs = (dir) => readFileSync(join(dir, "bun-args"), "utf8").trim().split("\n");
+
+test("a module file deploys in Composer mode with --entry, even when prisma.config.ts has a deploy section", () => {
+  const { result, dir } = runMain(
+    COMPOSER_INPUTS,
+    OFFLINE,
+    composerApp({ "module.ts": "", "prisma.config.ts": APP_IN_CONFIG("deploy") }),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /^prisma-deploy: mode=deploy module=module\.ts /m);
+  assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--entry", "module.ts", "--environment", "feat-x"]);
+});
+
+for (const section of ["deploy", "composer"]) {
+  test(`an app in the ${section} section of prisma.config.ts deploys in Composer mode, with a build and no --entry`, () => {
+    const { result, outputs, dir } = runMain(
+      COMPOSER_INPUTS,
+      OFFLINE,
+      composerApp({ "prisma.config.ts": APP_IN_CONFIG(section) }),
+    );
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(
+      result.stdout,
+      new RegExp(`^prisma-deploy: mode=deploy Composer app in the ${section} section of prisma\\.config\\.ts \\(no module\\.ts\\) `, "m"),
+    );
+    assert.match(result.stdout, /::group::build\n\$ echo built\nbuilt\n/);
+    assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
+    assert.match(outputs, /^url=https:\/\/web1\.fra\.prisma\.build$/m);
+  });
+}
+
+test("an app in the deploy section of a prisma.config.ts above the working directory deploys in Composer mode", () => {
+  const { result, dir } = runMain(
+    { ...COMPOSER_INPUTS, "working-directory": "apps/web" },
+    OFFLINE,
+    composerApp({ "prisma.config.ts": APP_IN_CONFIG("deploy"), "apps/web/package.json": "{}" }),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /^prisma-deploy: mode=deploy Composer app in the deploy section of prisma\.config\.ts /m);
+  assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
+});
+
+test("a prisma.config.ts chain the action cannot follow fails the run before any install", () => {
+  const { result, outputs } = runMain(COMPOSER_INPUTS, OFFLINE, {
+    files: { "prisma.config.ts": "export default definePrismaConfig({ parent: \"./gone.config.ts\" });" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(outputs, /^outcome=failed$/m);
+  assert.match(result.stdout, /::error::config failed: cannot read .*gone\.config\.ts, a file in the prisma\.config\.ts chain/);
+  assert.doesNotMatch(result.stdout, /::group::install/);
+});
+
+test("a prisma.config.ts with only orm and service sections deploys in single-app mode", () => {
+  const config = `import { defineConfig as orm } from "@prisma/orm-postgres/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  orm: orm({ contract: "./src/prisma/contract.prisma" }),
+  service: { start: "node server.js" },
+});
+`;
+  const { result, dir } = runMain(OFFLINE_INPUTS, OFFLINE, {
+    files: { "package.json": "{}", "prisma.config.ts": config, "package-lock.json": "" },
+    bins: { npx: NPX_DEPLOYS, npm: installsPrisma("8.0.0-rc.42") },
+  });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /^prisma-deploy: mode=deploy single-app mode /m);
+  assert.deepEqual(npxArgs(dir), ["--no-install", "prisma", "deploy", "--environment", "feat-x"]);
+});
+
+test("an app in prisma.config.ts installs where the lockfile is when it is above the working directory", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, "build-command": "echo built", "working-directory": "apps/web" },
+    OFFLINE,
+    {
+      files: { "prisma.config.ts": APP_IN_CONFIG("deploy"), "package-lock.json": "", "apps/web/package.json": "{}" },
+      bins: { bun: BUN_DEPLOYS, npm: installsPrisma("8.0.0-rc.42") },
+    },
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci\n.*\/workspace\n$/);
+  assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
 });

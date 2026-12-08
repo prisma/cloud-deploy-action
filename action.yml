@@ -8,7 +8,7 @@ inputs:
     description: Empty auto-detects from the lockfile (npm ci or bun install --frozen-lockfile; a Composer module with pnpm or yarn must set this). In single-app mode the Prisma CLI installs the dependencies, and the action installs first only when the repository has a prisma.config.ts, in the folder with the lockfile, and then also detects pnpm and yarn
     default: ""
   module:
-    description: Path to your app's Composer module. Empty uses module.ts when it exists; a repository with no module.ts deploys in single-app mode
+    description: Path to your app's Composer module. Empty uses module.ts when it exists. Without one, an app written in the deploy (or composer) section of the nearest prisma.config.ts deploys in Composer mode, and the CLI reads it from there. A repository with neither deploys in single-app mode
     default: ""
   name:
     description: Single-app mode only. The name to deploy under, which is also the name of the Project. Empty uses the name in package.json, else the folder name. A Composer module states its own name

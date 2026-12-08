@@ -93,7 +93,7 @@ A workflow that the Prisma Console writes names the Project, so that the deploy 
           PRISMA_REGION: eu-central-1
 ```
 
-The action runs in this mode when the `module` input is empty and the working directory has no `module.ts`. It then runs one phase, `prisma deploy`:
+The action runs in this mode when the `module` input is empty, the working directory has no `module.ts`, and no `prisma.config.ts` holds a Composer app (see [An app written in `prisma.config.ts`](#an-app-written-in-prismaconfigts)). It then runs one phase, `prisma deploy`:
 
 ```sh
 npx --yes prisma@latest deploy --name <name> --environment <environment>
@@ -112,9 +112,37 @@ The Prisma CLI does the rest. It works out how to build and start the Service, b
 
 ## How it works
 
-This section describes a deploy with a Composer module. When the `module` input is empty and the working directory has no `module.ts`, the action runs a single phase instead, described in [Deploying a repository with no Composer module](#deploying-a-repository-with-no-composer-module): the action does not install, build, check Bun or look for the repository's own `prisma` CLI.
+This section describes a deploy with a Composer app, in a module file or in `prisma.config.ts`. When the repository has neither, the action runs a single phase instead, described in [Deploying a repository with no Composer module](#deploying-a-repository-with-no-composer-module): the action does not install, build, check Bun or look for the repository's own `prisma` CLI.
 
 Each run has three phases: install, build, and deploy. Your workflow owns checkout and the toolchain. The action runs your install and build commands exactly as configured, and it never inspects your repository to decide how to build. A repository with no build script — one that runs its source directly — sets `build-command: none` to skip the build phase. The deploy phase hands your built app to the top-level `deploy` command of the unified [`prisma` CLI](https://www.npmjs.com/package/prisma) (`prisma deploy`, since `8.0.0-rc.8`; earlier versions used the removed `prisma composer` prefix and are not supported), running it under Bun. The action runs the repository's own `prisma` CLI, which the repository must carry as a devDependency: the CLI and the app must be on the same Composer version, and only the repository's lockfile can guarantee that. The action looks for it in the working directory and its parents up to the repository root, so a monorepo can install it at the root. A repository without it fails with an error that says so, unless it sets `prisma-version` (use an exact version: the npm `next` tag is not the newest release). Bun `1.3.10` or newer must be on the runner PATH — add `oven-sh/setup-bun@v2` before this action (it installs the latest by default). The generated Prisma deploy workflow includes that step automatically.
+
+### An app written in `prisma.config.ts`
+
+From `prisma` 8.0.0-rc.42 (Composer 0.42.0), a Composer app can live in `prisma.config.ts` with no module file:
+
+```ts
+export default definePrismaConfig({
+  deploy: defineConfig({
+    app: appRoot("shop", ({ provision }) => { /* … */ }),
+    extensions: [prismaCloud(), nodeBuild()],
+    state: prismaState(),
+  }),
+});
+```
+
+The action deploys such an app as it deploys a Composer module: install, build, then `prisma deploy`, under Bun. It passes no `--entry`, so the CLI reads the app from the config file.
+
+The action chooses the mode this way:
+
+1. The `module` input is set, or the working directory has `module.ts`: the action passes the module as `--entry`.
+2. Otherwise, a config file in the chain the CLI reads has a `deploy` section, or a `composer` section (its former name): the action runs `prisma deploy` with no `--entry`.
+3. Otherwise, the action runs in [single-app mode](#deploying-a-repository-with-no-composer-module). A config with only `orm`, `service` or other sections stays in this mode.
+
+The action follows the CLI's chain of config files. The chain starts at the nearest `prisma.config.ts` in the working directory or a folder above it, up to the repository root. Each file's top-level `parent` key picks the next file: `parent: false` ends the chain, a string names the next file relative to that file's folder, and no `parent` continues the search in the folders above. The chain never leaves the repository. A file in the chain that cannot be read, and a `parent` that is not `false` or a string literal, stop the run with an error.
+
+The action reads each file as text, because the dependencies are not installed yet. It recognises a key written as `deploy: …`, `composer: …` or `parent: …` at the top level of the exported config object: the object in `export default definePrismaConfig({…})` or `export default {…}`, else the `definePrismaConfig({…})` assigned to the name that `export default` names, else the first `definePrismaConfig({…})` in the file. A key with one of these names inside another section, or in another object of the file, does not count. Neither does a key in a comment or a string, a quoted key (`"deploy": …`), or the shorthand `{ deploy }`. A regex literal that contains a brace or a quote can hide a key. When the working directory is outside the repository, the action reads no `prisma.config.ts`. The first log line names the mode and the file.
+
+The install runs where the lockfile is: in the working directory, or else in the nearest folder above it, up to the repository root. An `install-command` input runs in the working directory.
 
 Deploy targets follow your branches:
 
@@ -130,7 +158,7 @@ The credential resolves in order: an explicit `PRISMA_SERVICE_TOKEN` from the en
 | --- | --- | --- |
 | `build-command` | `npm run build` | Your build command, run verbatim. It runs in both modes, because destroy evaluates the built app to know what to remove. The exact value `none` skips the build phase in both modes, for repositories with no build script; an empty value keeps the default. |
 | `install-command` | auto | Detected from the lockfile: `npm ci` for `package-lock.json`, `bun install --frozen-lockfile` for a bun lockfile. Set this to override. pnpm and yarn are not supported yet. |
-| `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, the repository deploys in [single-app mode](#deploying-a-repository-with-no-composer-module). |
+| `module` | `module.ts` when it exists | Path to your app's Composer module. On `prisma` 8.0.0-rc.28 and later the action passes it as `--entry`, which overrides the `entry` or `app` in `prisma.config.ts`. When the input is empty and the working directory has no `module.ts`, an [app written in `prisma.config.ts`](#an-app-written-in-prismaconfigts) deploys with no `--entry`, and a repository with no app deploys in [single-app mode](#deploying-a-repository-with-no-composer-module). |
 | `name` | empty | [Single-app mode](#deploying-a-repository-with-no-composer-module) only. The name to deploy under, which is also the name of the Project. Empty uses the `name` in `package.json`, else the folder name. With a Composer module the input is not used and the action logs a warning, because the module states its own name. |
 | `mode` | `deploy` | `deploy` or `destroy`. |
 | `environment` | derived | Empty derives the environment from the branch: the default branch deploys to production, any other branch name becomes the environment. `destroy` requires a resolved environment. On `prisma` 8.0.0-rc.30 and later the action passes it as `--environment`; earlier versions get `--stage`. |

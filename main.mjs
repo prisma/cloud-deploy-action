@@ -5,12 +5,13 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { selectBuildCommand } from "./build.mjs";
 import {
   MINIMUM_BUN_VERSION,
   composerArguments,
   deploysWithoutComposerModule,
+  findDeployConfig,
   findLocalPrismaCli,
   isSupportedBunVersion,
   nearestDirectoryWith,
@@ -153,9 +154,19 @@ const mode = input("mode") || "deploy";
 const modulePath = input("module") || "module.ts";
 const prismaVersion = input("prisma-version");
 const workdir = resolve(process.env.GITHUB_WORKSPACE ?? ".", input("working-directory") || ".");
-// Single-app mode: the repository has no Composer module. The Prisma CLI works
+const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
+const hasModule = Boolean(input("module")) || existsSync(join(workdir, modulePath));
+// Without a module file, a Composer app can be written in prisma.config.ts, which the CLI then reads.
+let deployConfig = null;
+let deployConfigError = "";
+try {
+  deployConfig = hasModule ? null : findDeployConfig(workdir, repositoryRoot);
+} catch (error) {
+  deployConfigError = error.message;
+}
+// Single-app mode: the repository has no Composer app. The Prisma CLI works
 // out how to build and start the Service, builds it, and deploys it.
-const singleApp = !input("module") && !existsSync(join(workdir, modulePath));
+const singleApp = !hasModule && deployConfig === null;
 const repository = process.env.GITHUB_REPOSITORY ?? "";
 const branch = process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME || "";
 const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
@@ -179,11 +190,6 @@ process.env.PRISMA_COMPOSER_REPORT_FILE ||= join(process.env.RUNNER_TEMP || tmpd
 // The CLI resolves a relative path against its cwd, which is workdir.
 const reportPath = resolve(workdir, process.env.PRISMA_COMPOSER_REPORT_FILE);
 
-log(
-  singleApp
-    ? `prisma-deploy: mode=${mode} single-app mode (no Composer module) working-directory=${workdir}`
-    : `prisma-deploy: mode=${mode} module=${modulePath} working-directory=${workdir}`,
-);
 // Every exit path leaves valid JSON for fromJSON(); a deploy overwrites it (last write wins).
 setOutput("urls", "{}");
 
@@ -201,6 +207,17 @@ const explicitEnvironment = input("environment") || input("stage");
 // The default branch deploys to production; every other branch deploys to an
 // environment named after it.
 const environment = explicitEnvironment || (branch === defaultBranch ? "" : branch);
+
+if (deployConfigError) {
+  await failEarly("config", deployConfigError);
+}
+log(
+  singleApp
+    ? `prisma-deploy: mode=${mode} single-app mode (no Composer module, and no deploy section in a prisma.config.ts) working-directory=${workdir}`
+    : deployConfig
+      ? `prisma-deploy: mode=${mode} Composer app in the ${deployConfig.section} section of ${relative(repositoryRoot, deployConfig.path)} (no ${modulePath}) working-directory=${workdir}`
+      : `prisma-deploy: mode=${mode} module=${modulePath} working-directory=${workdir}`,
+);
 if (input("environment") && input("stage") && input("environment") !== input("stage")) {
   await failEarly(
     "config",
@@ -257,13 +274,12 @@ if (!singleApp && input("name")) {
   log("::warning::the name input is only used in single-app mode; a Composer module states its own name");
 }
 
-const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
 // The CLI reads prisma.config.ts before it runs a command, and the file imports
 // the repository's own packages. So single-app mode installs first when there is one.
 const singleAppWithConfig =
   singleApp && nearestDirectoryWith(["prisma.config.ts"], workdir, repositoryRoot) !== null;
 // The CLI also reads a config file above the working directory, which imports the packages of the folder with the lockfile.
-const lockfileDir = singleAppWithConfig
+const lockfileDir = singleAppWithConfig || deployConfig
   ? (nearestDirectoryWith(["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"], workdir, repositoryRoot) ?? workdir)
   : workdir;
 
@@ -282,7 +298,7 @@ const installCommand = (() => {
 if (!singleApp && !installCommand) {
   await failEarly(
     "install",
-    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${workdir} (pnpm/yarn are out of scope); set the install-command input`,
+    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${deployConfig ? `${workdir} or a folder above it` : workdir} (pnpm/yarn are out of scope); set the install-command input`,
   );
 }
 
@@ -357,7 +373,7 @@ if (singleApp) {
   }
   cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
 } else {
-  await runPhase("install", installCommand);
+  await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
 
   const localCli = findLocalPrismaCli(workdir, repositoryRoot);
   const hasLocalBin = localCli !== null;
@@ -387,7 +403,7 @@ if (singleApp) {
   // never interpolated into a shell string.
   const composerArgs = composerArguments(
     mode,
-    modulePath,
+    deployConfig ? null : modulePath,
     environment,
     localCli ? localCli.version : prismaVersion,
   );

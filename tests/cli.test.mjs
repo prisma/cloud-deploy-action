@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   composerArguments,
+  deploySection,
+  findDeployConfig,
   findLocalPrismaCli,
   isSupportedBunVersion,
   selectPrismaCliCommand,
@@ -11,9 +13,9 @@ import {
   takesEntryFlag,
   takesEnvironmentFlag,
 } from "../cli.mjs";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 test("runs the local prisma CLI with bun run --bun when the bin exists", () => {
   const [cmd, args, label] = selectPrismaCliCommand("8.0.0-rc.7", true, ["deploy", "module.ts"]);
@@ -279,4 +281,202 @@ test("single-app mode passes the environment and the pinned version", () => {
     "--environment",
     "pr-7",
   ]);
+});
+
+test("passes no module when the CLI reads the app from prisma.config.ts", () => {
+  assert.deepEqual(composerArguments("deploy", null, "pr-7", "8.0.0-rc.42"), ["deploy", "--environment", "pr-7"]);
+  assert.deepEqual(composerArguments("deploy", null, "", "8.0.0-rc.42"), ["deploy"]);
+});
+
+const APP_IN_CONFIG = `import { appRoot } from "@prisma/composer";
+import { defineConfig } from "@prisma/composer/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  deploy: defineConfig({
+    app: appRoot("shop", ({ provision }) => {}),
+  }),
+});
+`;
+
+test("finds the Composer app's section of a prisma.config.ts by its key", () => {
+  assert.equal(deploySection(APP_IN_CONFIG), "deploy");
+  assert.equal(deploySection('export default definePrismaConfig({\n  composer: composer({ entry: "./src/app.ts" }),\n});'), "composer");
+  assert.equal(deploySection("export default definePrismaConfig({ orm: orm({}), deploy : defineConfig({}) });"), "deploy");
+});
+
+test("a prisma.config.ts with only orm and service sections has no Composer app", () => {
+  const source = `import { defineConfig as orm } from "@prisma/orm-postgres/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  orm: orm({ contract: "./src/prisma/contract.prisma" }),
+  service: { start: "node server.js", build: "npm run build" },
+});
+`;
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection(""), null);
+});
+
+test("a deploy or composer key in a comment or a string does not count", () => {
+  const source = `// deploy: defineConfig({ app })
+/*
+  composer: composer({ entry: "./module.ts" }),
+*/
+export default definePrismaConfig({
+  service: { start: "node deploy.js, deploy: now", build: 'x, composer: y' },
+});
+`;
+  assert.equal(deploySection(source), null);
+});
+
+test("the deploy config is the nearest prisma.config.ts with a Composer app, up to the repository root", () => {
+  const root = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const repo = join(root, "repo");
+  const pkg = join(repo, "apps", "web");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(root, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.equal(findDeployConfig(pkg, repo), null, "a file above the repository root does not count");
+
+  writeFileSync(join(repo, "prisma.config.ts"), APP_IN_CONFIG);
+  writeFileSync(join(pkg, "prisma.config.ts"), 'export default definePrismaConfig({ service: { start: "node server.js" } });');
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(repo, "prisma.config.ts"), section: "deploy" });
+
+  writeFileSync(join(pkg, "prisma.config.ts"), "export default definePrismaConfig({ composer: composer({}) });");
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(pkg, "prisma.config.ts"), section: "composer" });
+});
+
+test("a deploy or composer key nested inside another section does not count", () => {
+  const source = `export default definePrismaConfig({
+  orm: orm({ composer: true }),
+  service: { start: "node server.js", deploy: "node scripts/deploy.js" },
+  tags: [{ deploy: 1 }],
+});
+`;
+  assert.equal(deploySection(source), null);
+});
+
+test("a deploy key outside the exported config does not count", () => {
+  const source = `const commands = { deploy: "node server.js" };
+export default definePrismaConfig({
+  service: { start: commands.deploy },
+});
+`;
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection('const scripts = { deploy: "x" };\nexport default { service: { start: "node server.js" } };'), null);
+});
+
+test("finds the deploy section of a config assigned first, or exported as a plain object", () => {
+  assert.equal(deploySection("const config = definePrismaConfig({ deploy: defineConfig({}) });\nexport default config;"), "deploy");
+  assert.equal(deploySection("export default { orm: orm({}), composer: composer({}) };"), "composer");
+  assert.equal(deploySection("export default { orm: orm({}), composer: composer({}) } satisfies PrismaConfig;"), "composer");
+});
+
+test("a string continued onto the next line with a backslash is ignored as a whole", () => {
+  const source = 'export default definePrismaConfig({\n  service: svc,\n  note: "first line,\\\n  deploy: still the string",\n});\n';
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection(`${source.slice(0, -4)}\n  deploy: defineConfig({}),\n});\n`), "deploy");
+});
+
+test("a folder named prisma.config.ts is not a config file", () => {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const pkg = join(repo, "apps", "web");
+  mkdirSync(join(pkg, "prisma.config.ts"), { recursive: true });
+  assert.equal(findDeployConfig(pkg, repo), null);
+
+  writeFileSync(join(repo, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(repo, "prisma.config.ts"), section: "deploy" });
+});
+
+test("a working directory outside the repository root reads no prisma.config.ts", () => {
+  const root = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const repo = join(root, "repo");
+  const other = join(root, "other");
+  mkdirSync(repo);
+  mkdirSync(other);
+  writeFileSync(join(root, "prisma.config.ts"), APP_IN_CONFIG);
+  writeFileSync(join(other, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.equal(findDeployConfig(other, repo), null);
+  assert.equal(findDeployConfig(root, repo), null);
+});
+
+test("the deploy section is read from the default export, not from another definePrismaConfig call", () => {
+  assert.equal(
+    deploySection("const base = definePrismaConfig({ orm: orm({}) });\nexport default { ...base, deploy: defineConfig({}) };"),
+    "deploy",
+  );
+  assert.equal(
+    deploySection("const old = definePrismaConfig({ deploy: defineConfig({}) });\nexport default definePrismaConfig({ orm: orm({}) });"),
+    null,
+  );
+  assert.equal(
+    deploySection("const old = definePrismaConfig({ orm: orm({}) });\nconst config = definePrismaConfig({ deploy: defineConfig({}) });\nexport default config;"),
+    "deploy",
+  );
+});
+
+function chainRepo(files) {
+  const repo = mkdtempSync(join(tmpdir(), "deploy-chain-"));
+  for (const [path, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), source);
+  }
+  return repo;
+}
+
+test("a parent: false ends the chain, so a deploy section above it does not count", () => {
+  const repo = chainRepo({
+    "prisma.config.ts": APP_IN_CONFIG,
+    "apps/web/prisma.config.ts": "export default definePrismaConfig({ parent: false, service: {} });",
+  });
+  assert.equal(findDeployConfig(join(repo, "apps", "web"), repo), null);
+});
+
+test("a string parent names the next file in the chain, relative to the file's folder", () => {
+  const repo = chainRepo({
+    "prisma.config.ts": "export default definePrismaConfig({ parent: false });",
+    "shared/base.config.ts": APP_IN_CONFIG,
+    "apps/web/prisma.config.ts": "export default definePrismaConfig({ parent: '../../shared/base.config.ts', service: {} });",
+  });
+  assert.deepEqual(findDeployConfig(join(repo, "apps", "web"), repo), {
+    path: join(repo, "shared", "base.config.ts"),
+    section: "deploy",
+  });
+});
+
+test("a parent outside the repository ends the chain", () => {
+  const repo = chainRepo({
+    "apps/web/prisma.config.ts": "export default definePrismaConfig({ parent: '../../../outside.config.ts' });",
+  });
+  writeFileSync(join(repo, "..", "outside.config.ts"), APP_IN_CONFIG);
+  assert.equal(findDeployConfig(join(repo, "apps", "web"), repo), null);
+});
+
+test("without a parent, the chain continues in the folders above, up to the repository root", () => {
+  const repo = chainRepo({
+    "prisma.config.ts": APP_IN_CONFIG,
+    "apps/prisma.config.ts": "export default definePrismaConfig({ orm: orm({}) });",
+    "apps/web/prisma.config.ts": "export default definePrismaConfig({ service: {} });",
+  });
+  assert.deepEqual(findDeployConfig(join(repo, "apps", "web"), repo), { path: join(repo, "prisma.config.ts"), section: "deploy" });
+});
+
+test("a file in the chain that cannot be read stops the search with an error", { skip: process.getuid?.() === 0 }, () => {
+  const repo = chainRepo({ "prisma.config.ts": APP_IN_CONFIG, "apps/web/prisma.config.ts": "" });
+  chmodSync(join(repo, "apps", "web", "prisma.config.ts"), 0o000);
+  assert.throws(() => findDeployConfig(join(repo, "apps", "web"), repo), /cannot read .*apps\/web\/prisma\.config\.ts, a file in the prisma\.config\.ts chain/);
+});
+
+test("a missing parent file, a parent that is not a literal, and a parent cycle stop the search with an error", () => {
+  const missing = chainRepo({ "prisma.config.ts": "export default definePrismaConfig({ parent: './gone.ts' });" });
+  assert.throws(() => findDeployConfig(missing, missing), /cannot read .*gone\.ts, a file in the prisma\.config\.ts chain/);
+
+  const computed = chainRepo({ "prisma.config.ts": "export default definePrismaConfig({ parent: base, service: {} });" });
+  assert.throws(() => findDeployConfig(computed, computed), /cannot read the parent of .*: write it as false or a string literal/);
+
+  const cycle = chainRepo({
+    "prisma.config.ts": 'export default definePrismaConfig({ parent: "./b.config.ts" });',
+    "b.config.ts": 'export default definePrismaConfig({ parent: "./prisma.config.ts" });',
+  });
+  assert.throws(() => findDeployConfig(cycle, cycle), /the prisma\.config\.ts chain returns to/);
 });
