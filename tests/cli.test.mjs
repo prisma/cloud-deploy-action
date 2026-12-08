@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   composerArguments,
+  deploySection,
+  findDeployConfig,
   findLocalPrismaCli,
   isSupportedBunVersion,
   selectPrismaCliCommand,
@@ -279,4 +281,67 @@ test("single-app mode passes the environment and the pinned version", () => {
     "--environment",
     "pr-7",
   ]);
+});
+
+test("passes no module when the CLI reads the app from prisma.config.ts", () => {
+  assert.deepEqual(composerArguments("deploy", null, "pr-7", "8.0.0-rc.42"), ["deploy", "--environment", "pr-7"]);
+  assert.deepEqual(composerArguments("deploy", null, "", "8.0.0-rc.42"), ["deploy"]);
+});
+
+const APP_IN_CONFIG = `import { appRoot } from "@prisma/composer";
+import { defineConfig } from "@prisma/composer/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  deploy: defineConfig({
+    app: appRoot("shop", ({ provision }) => {}),
+  }),
+});
+`;
+
+test("finds the Composer app's section of a prisma.config.ts by its key", () => {
+  assert.equal(deploySection(APP_IN_CONFIG), "deploy");
+  assert.equal(deploySection('export default definePrismaConfig({\n  composer: composer({ entry: "./src/app.ts" }),\n});'), "composer");
+  assert.equal(deploySection("export default definePrismaConfig({ orm: orm({}), deploy : defineConfig({}) });"), "deploy");
+});
+
+test("a prisma.config.ts with only orm and service sections has no Composer app", () => {
+  const source = `import { defineConfig as orm } from "@prisma/orm-postgres/config";
+import { definePrismaConfig } from "prisma/config";
+
+export default definePrismaConfig({
+  orm: orm({ contract: "./src/prisma/contract.prisma" }),
+  service: { start: "node server.js", build: "npm run build" },
+});
+`;
+  assert.equal(deploySection(source), null);
+  assert.equal(deploySection(""), null);
+});
+
+test("a deploy or composer key in a comment or a string does not count", () => {
+  const source = `// deploy: defineConfig({ app })
+/*
+  composer: composer({ entry: "./module.ts" }),
+*/
+export default definePrismaConfig({
+  service: { start: "node deploy.js, deploy: now", build: 'x, composer: y' },
+});
+`;
+  assert.equal(deploySection(source), null);
+});
+
+test("the deploy config is the nearest prisma.config.ts with a Composer app, up to the repository root", () => {
+  const root = mkdtempSync(join(tmpdir(), "deploy-config-"));
+  const repo = join(root, "repo");
+  const pkg = join(repo, "apps", "web");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(root, "prisma.config.ts"), APP_IN_CONFIG);
+  assert.equal(findDeployConfig(pkg, repo), null, "a file above the repository root does not count");
+
+  writeFileSync(join(repo, "prisma.config.ts"), APP_IN_CONFIG);
+  writeFileSync(join(pkg, "prisma.config.ts"), 'export default definePrismaConfig({ service: { start: "node server.js" } });');
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(repo, "prisma.config.ts"), section: "deploy" });
+
+  writeFileSync(join(pkg, "prisma.config.ts"), "export default definePrismaConfig({ composer: composer({}) });");
+  assert.deepEqual(findDeployConfig(pkg, repo), { path: join(pkg, "prisma.config.ts"), section: "composer" });
 });

@@ -44,6 +44,14 @@ for (const bin of bins) {
     });
   }
 
+  test(`prisma ${version} accepts the deploy arguments for an app in prisma.config.ts`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
+    const args = composerArguments("deploy", null, "pr-7", version);
+    const output = run(bin, args, cwd);
+    assert.doesNotMatch(output, REJECTED_ARGUMENTS, `prisma ${args.join(" ")}\n${output}`);
+    assert.match(output, ARGUMENTS_PARSED, `prisma ${args.join(" ")}\n${output}`);
+  });
+
   test(`prisma ${version} still rejects an unknown flag before its other checks`, () => {
     const output = run(bin, ["deploy", "--no-such-flag", "x"], mkdtempSync(join(tmpdir(), "prisma-cli-")));
     assert.match(output, /CLI\.INVALID_ARGUMENTS/, output);

@@ -109,6 +109,42 @@ export function nearestDirectoryWith(names, workdir, root) {
 }
 
 /**
+ * The section of a prisma.config.ts that holds a Composer app: "deploy", or
+ * "composer", its former name. Null when the file has neither.
+ *
+ * The file is read as text, because it imports packages that are not
+ * installed yet. Comments and string literals are ignored. The key counts in
+ * the form `deploy: …` or `composer: …`; a quoted key and the shorthand
+ * `{ deploy }` do not. The key's depth is not checked, because no other
+ * section of the config has a key with either name.
+ *
+ * @param {string} source - The text of a prisma.config.ts.
+ * @returns {"deploy" | "composer" | null}
+ */
+export function deploySection(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, " ");
+  return code.match(/(?:^|[{,])\s*(deploy|composer)\s*:/m)?.[1] ?? null;
+}
+
+/**
+ * The prisma.config.ts that `prisma deploy` reads its Composer app from when
+ * it gets no `--entry`: the nearest one, from `workdir` up to `root`, that has
+ * a `deploy` or `composer` section. Null when none has.
+ *
+ * @param {string} workdir
+ * @param {string} root - The repository root; the search does not go above it.
+ * @returns {{ path: string, section: "deploy" | "composer" } | null}
+ */
+export function findDeployConfig(workdir, root) {
+  for (let dir = workdir; ; dir = dirname(dir)) {
+    const path = join(dir, "prisma.config.ts");
+    const section = existsSync(path) ? deploySection(readFileSync(path, "utf8")) : null;
+    if (section) return { path, section };
+    if (dirname(dir) === dir || relative(root, dir) === "") return null;
+  }
+}
+
+/**
  * The `prisma` CLI `bun run` finds from `workdir`: the nearest
  * node_modules/.bin/prisma in `workdir` or a parent, up to `root`, so a
  * monorepo package finds the CLI hoisted to the repository root. Null when
@@ -140,13 +176,13 @@ function packageVersion(manifestPath) {
  * The arguments after `prisma` for a deploy or destroy of `modulePath`.
  *
  * @param {"deploy" | "destroy"} mode
- * @param {string} modulePath
+ * @param {string | null} modulePath - Null lets the CLI read the app from prisma.config.ts.
  * @param {string} environment - Empty for production.
  * @param {string} cliVersion - The version of the `prisma` CLI that will run.
  * @returns {string[]}
  */
 export function composerArguments(mode, modulePath, environment, cliVersion) {
-  const entry = takesEntryFlag(cliVersion) ? ["--entry", modulePath] : [modulePath];
+  const entry = modulePath === null ? [] : takesEntryFlag(cliVersion) ? ["--entry", modulePath] : [modulePath];
   const target = takesEnvironmentFlag(cliVersion) ? "--environment" : "--stage";
   return [mode, ...entry, ...(environment ? [target, environment] : [])];
 }
