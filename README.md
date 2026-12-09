@@ -2,7 +2,9 @@
 
 The official GitHub Action for deploying to [Prisma Cloud](https://www.prisma.io/). Push to your repository and the action installs dependencies, runs your build, and deploys the result from your own CI. The default branch deploys to production. Every other branch gets its own preview deployment, and deleting a branch tears its preview down.
 
-> **Status: experimental.** The action is under active development and its interface can change between minor versions.
+Prisma also runs [Prisma Postgres](https://www.prisma.io/postgres) (managed Postgres) and [Prisma Compute](https://www.prisma.io/compute) (app hosting).
+
+> The action's interface can change between minor versions.
 
 ## Quick start
 
