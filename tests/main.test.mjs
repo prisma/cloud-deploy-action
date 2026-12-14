@@ -519,7 +519,26 @@ test("the config input reaches the CLI as --config", () => {
   ]);
 });
 
-test("the config input is reported as unused in single-app mode", () => {
-  const { result } = runMain({ ...OFFLINE_INPUTS, config: "prisma.compute.config.ts" }, OFFLINE, SINGLE_APP);
-  assert.match(result.stdout, /::warning::the config input is only used with a Composer module/);
+test("the config input reaches the CLI as --config in single-app mode too", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, config: "prisma.compute.config.ts", "prisma-version": "8.0.0-rc.43" },
+    OFFLINE,
+    SINGLE_APP,
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(npxArgs(dir), [
+    "--yes", "prisma@8.0.0-rc.43", "deploy", "--environment", "feat-x", "--config", "prisma.compute.config.ts",
+  ]);
+});
+
+test("single-app mode fetches the prisma-version CLI when the repository's own prisma is Prisma ORM 6", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, config: "prisma.compute.config.ts", "prisma-version": "8.0.0-rc.43" },
+    OFFLINE,
+    withConfig("package-lock.json", { npm: installsPrisma("6.19.1") }),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(npxArgs(dir), [
+    "--yes", "prisma@8.0.0-rc.43", "deploy", "--environment", "feat-x", "--config", "prisma.compute.config.ts",
+  ]);
 });

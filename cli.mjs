@@ -339,10 +339,16 @@ export const SINGLE_APP_PRISMA_VERSION = "latest";
  * @param {string} environment - Empty for production.
  * @param {string} name - The name input; empty lets the CLI choose the name.
  * @param {string | null} [localVersion] - Null runs a CLI fetched by npx.
+ * @param {string} [configPath] - A config file for the CLI to read instead of the prisma.config.ts it discovers. Empty leaves discovery to the CLI.
  * @returns {[string, string[], string]}
  */
-export function singleAppCliCommand(prismaVersion, environment, name, localVersion = null) {
-  const deploy = ["deploy", ...(name ? ["--name", name] : []), ...(environment ? ["--environment", environment] : [])];
+export function singleAppCliCommand(prismaVersion, environment, name, localVersion = null, configPath = "") {
+  const deploy = [
+    "deploy",
+    ...(name ? ["--name", name] : []),
+    ...(environment ? ["--environment", environment] : []),
+    ...(configPath ? ["--config", configPath] : []),
+  ];
   if (localVersion !== null) {
     return [
       "npx",

@@ -156,7 +156,7 @@ The credential resolves in order: an explicit `PRISMA_SERVICE_TOKEN` from the en
 
 ## Repositories on Prisma ORM 6 or 7
 
-An app with a Composer module can deploy while it still uses Prisma ORM 6 or 7 for its queries. Its installed `prisma` CLI has no `deploy` command, and its `prisma.config.ts` belongs to that older CLI, so the workflow names the `prisma` 8 CLI and a separate config file for it:
+An app can deploy while it still uses Prisma ORM 6 or 7 for its queries. Its installed `prisma` CLI has no `deploy` command, and its `prisma.config.ts`, if it has one, belongs to that older CLI. So the workflow names the `prisma` 8 CLI, and a separate config file for it when the repository has a `prisma.config.ts`:
 
 ```yaml
       - uses: prisma/cloud-deploy-action@v1
@@ -165,9 +165,9 @@ An app with a Composer module can deploy while it still uses Prisma ORM 6 or 7 f
           config: prisma.compute.config.ts
 ```
 
-`prisma-version` must be the `prisma` 8 release whose `@prisma/composer-cli` dependency matches the `@prisma/composer` version the app installs. The action logs that it found the older CLI and runs the named version through bunx instead. Without `prisma-version`, the run fails with an error that names the installed version.
+With a Composer module, `prisma-version` must be the `prisma` 8 release whose `@prisma/composer-cli` dependency matches the `@prisma/composer` version the app installs. The action logs that it found the older CLI and runs the named version through bunx instead. Without `prisma-version`, the run fails with an error that names the installed version. Without a Composer module, the action already runs the named version through npx, and the newest release when the input is empty.
 
-`config` points the `prisma` 8 CLI at its own file, so `prisma.config.ts` stays as the older CLI expects it, or stays absent. Write the file with `definePrismaConfig` from `@prisma/cli-engine`, added as a devDependency: in such a repository `prisma/config` resolves to the older package, which has no `definePrismaConfig`.
+`config` points the `prisma` 8 CLI at its own file, so `prisma.config.ts` stays as the older CLI expects it, or stays absent. Write the file with `definePrismaConfig` from `@prisma/cli-engine`, added as a devDependency: in such a repository `prisma/config` resolves to the older package, which has no `definePrismaConfig`. A repository without a Composer module can export `definePrismaConfig({})`.
 
 ## Inputs
 
@@ -181,7 +181,7 @@ An app with a Composer module can deploy while it still uses Prisma ORM 6 or 7 f
 | `environment` | derived | Empty derives the environment from the branch: the default branch deploys to production, any other branch name becomes the environment. `destroy` requires a resolved environment. On `prisma` 8.0.0-rc.30 and later the action passes it as `--environment`; earlier versions get `--stage`. |
 | `stage` | empty | The older name for `environment`, kept so existing workflows keep working. Setting both to different values fails the run. |
 | `prisma-version` | empty | Runs this `prisma` version via bunx when the repository has no `prisma` devDependency, or when the one it has is older than `prisma` 8 and so has no `deploy` command (see [Repositories on Prisma ORM 6 or 7](#repositories-on-prisma-orm-6-or-7)). Empty refuses to deploy such a repository. Repositories that carry `prisma` 8 as a devDependency always deploy with their own installed version. Single-app mode always runs this version through npx, and the newest release when the input is empty. |
-| `config` | empty | Path of the config file the `prisma` CLI reads, relative to the working directory. The action passes it as `--config` when it deploys a Composer module. Empty lets the CLI discover `prisma.config.ts`. |
+| `config` | empty | Path of the config file the `prisma` CLI reads, relative to the working directory. The action passes it as `--config`, in both modes. Empty lets the CLI discover `prisma.config.ts`. |
 | `working-directory` | `.` | Where install, build, and deploy run. |
 | `api-url` | `https://api.prisma.io` | Prisma API base URL for the OIDC credential exchange. |
 

@@ -356,9 +356,6 @@ if (singleApp) {
   if (input("install-command") && !singleAppWithConfig) {
     log("::warning::the install-command input is not used in single-app mode without a prisma.config.ts; the Prisma CLI installs and builds the Service");
   }
-  if (configPath) {
-    log("::warning::the config input is only used with a Composer module; in single-app mode the Prisma CLI discovers prisma.config.ts itself");
-  }
   // action.yml gives build-command the default "npm run build", so only another value shows that the user set it.
   if (input("build-command") && input("build-command") !== "npm run build") {
     log("::warning::the build-command input is not used in single-app mode; the Prisma CLI builds the Service");
@@ -376,7 +373,7 @@ if (singleApp) {
   if (localVersion === null && !prismaVersion) {
     log("::warning::running prisma@latest: set the prisma-version input to an exact version, so that a new CLI release cannot change a deploy unseen");
   }
-  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
+  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion, configPath);
 } else {
   await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
 

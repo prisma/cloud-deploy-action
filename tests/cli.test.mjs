@@ -516,3 +516,15 @@ test("passes no --config when the input is empty", () => {
   assert.deepEqual(composerArguments("deploy", "module.ts", "", "8.0.0-rc.35", ""), ["deploy", "--entry", "module.ts"]);
   assert.deepEqual(composerArguments("deploy", "module.ts", "", "8.0.0-rc.35"), ["deploy", "--entry", "module.ts"]);
 });
+
+test("single-app mode passes the config input as --config", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7", "", null, "prisma.compute.config.ts")[1], [
+    "--yes",
+    "prisma@8.1.0",
+    "deploy",
+    "--environment",
+    "pr-7",
+    "--config",
+    "prisma.compute.config.ts",
+  ]);
+});
