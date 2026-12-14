@@ -44,6 +44,14 @@ for (const bin of bins) {
     });
   }
 
+  test(`prisma ${version} accepts the deploy arguments for an app in prisma.config.ts`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
+    const args = composerArguments("deploy", null, "pr-7", version);
+    const output = run(bin, args, cwd);
+    assert.doesNotMatch(output, REJECTED_ARGUMENTS, `prisma ${args.join(" ")}\n${output}`);
+    assert.match(output, ARGUMENTS_PARSED, `prisma ${args.join(" ")}\n${output}`);
+  });
+
   test(`prisma ${version} accepts the config input as --config and reads that file`, () => {
     const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
     // The marker definePrismaConfig writes, without needing the package here.
@@ -63,6 +71,17 @@ for (const bin of bins) {
   test(`prisma ${version} accepts the destroy arguments`, (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
     const args = composerArguments("destroy", "module.ts", "pr-7", version);
+    const output = run(bin, args, cwd);
+    if (/CLI\.UNKNOWN_COMMAND/.test(output)) {
+      t.skip(`prisma ${version} has no destroy command (README: Known limitations)`);
+      return;
+    }
+    assert.doesNotMatch(output, REJECTED_ARGUMENTS, `prisma ${args.join(" ")}\n${output}`);
+  });
+
+  test(`prisma ${version} accepts the destroy arguments for an app in prisma.config.ts`, (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "prisma-cli-"));
+    const args = composerArguments("destroy", null, "pr-7", version);
     const output = run(bin, args, cwd);
     if (/CLI\.UNKNOWN_COMMAND/.test(output)) {
       t.skip(`prisma ${version} has no destroy command (README: Known limitations)`);
