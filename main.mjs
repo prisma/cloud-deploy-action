@@ -283,8 +283,14 @@ const lockfileDir = singleAppWithConfig || deployConfig
   ? (nearestDirectoryWith(["bun.lock", "bun.lockb", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"], workdir, repositoryRoot) ?? workdir)
   : workdir;
 
+// Only the exact value "none" skips the install phase, for workflows that
+// install the dependencies in an earlier step. An empty value still detects the
+// command from the lockfile, so a blank input can never skip an install unseen.
+const skipInstall = input("install-command") === "none";
+
 const installCommand = (() => {
   const explicit = input("install-command");
+  if (skipInstall) return null;
   if (explicit) return explicit;
   if (existsSync(join(lockfileDir, "bun.lock")) || existsSync(join(lockfileDir, "bun.lockb"))) {
     return "bun install --frozen-lockfile";
@@ -295,10 +301,10 @@ const installCommand = (() => {
   if (singleAppWithConfig && existsSync(join(lockfileDir, "yarn.lock"))) return "yarn install --frozen-lockfile";
   return null;
 })();
-if (!singleApp && !installCommand) {
+if (!singleApp && !installCommand && !skipInstall) {
   await failEarly(
     "install",
-    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${deployConfig ? `${workdir} or a folder above it` : workdir} (pnpm/yarn are out of scope); set the install-command input`,
+    `install-auto-detect-failed: no bun.lock, bun.lockb, or package-lock.json in ${deployConfig ? `${workdir} or a folder above it` : workdir} (pnpm/yarn are out of scope); set the install-command input, or set it to "none" when an earlier step already installed the dependencies`,
   );
 }
 
@@ -359,9 +365,13 @@ if (singleApp) {
     log("::warning::the build-command input is not used in single-app mode; the Prisma CLI builds the Service");
   }
   let localVersion = null;
-  if (singleAppWithConfig && installCommand) {
-    // The install-command input runs in the working directory, as it does for a Composer module.
-    await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
+  if (singleAppWithConfig && (installCommand || skipInstall)) {
+    if (skipInstall) {
+      log("install: skipped (install-command: none)");
+    } else {
+      // The install-command input runs in the working directory, as it does for a Composer module.
+      await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
+    }
     const localCli = prismaVersion ? null : findLocalPrismaCli(workdir, repositoryRoot);
     if (localCli && deploysWithoutComposerModule(localCli.version)) localVersion = localCli.version;
   } else if (singleAppWithConfig) {
@@ -373,7 +383,11 @@ if (singleApp) {
   }
   cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
 } else {
-  await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
+  if (skipInstall) {
+    log("install: skipped (install-command: none)");
+  } else {
+    await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
+  }
 
   const localCli = findLocalPrismaCli(workdir, repositoryRoot);
   const hasLocalBin = localCli !== null;
@@ -393,7 +407,8 @@ if (singleApp) {
   const buildCommand = selectBuildCommand(input("build-command"));
   if (buildCommand === null) {
     // Install already reported the server-side "build" phase (mapPhase sends
-    // install as "build"), so the skip needs no report update of its own.
+    // install as "build"), so the skip needs no report update of its own. When
+    // install is skipped too, the deploy phase is the first one reported.
     log("build: skipped (build-command: none)");
   } else {
     await runPhase("build", buildCommand);
