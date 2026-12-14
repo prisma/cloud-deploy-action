@@ -13,6 +13,7 @@ import {
   deploysWithoutComposerModule,
   findDeployConfig,
   findLocalPrismaCli,
+  hasDeployCommand,
   isSupportedBunVersion,
   nearestDirectoryWith,
   selectPrismaCliCommand,
@@ -153,6 +154,7 @@ async function runPhase(phase, command, args, capture = false, cwd = workdir) {
 const mode = input("mode") || "deploy";
 const modulePath = input("module") || "module.ts";
 const prismaVersion = input("prisma-version");
+const configPath = input("config");
 const workdir = resolve(process.env.GITHUB_WORKSPACE ?? ".", input("working-directory") || ".");
 const repositoryRoot = resolve(process.env.GITHUB_WORKSPACE ?? ".");
 const hasModule = Boolean(input("module")) || existsSync(join(workdir, modulePath));
@@ -371,16 +373,30 @@ if (singleApp) {
   if (localVersion === null && !prismaVersion) {
     log("::warning::running prisma@latest: set the prisma-version input to an exact version, so that a new CLI release cannot change a deploy unseen");
   }
-  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion);
+  cliCommand = singleAppCliCommand(prismaVersion, environment, input("name"), localVersion, configPath);
 } else {
   await runPhase("install", installCommand, undefined, false, input("install-command") ? workdir : lockfileDir);
 
   const localCli = findLocalPrismaCli(workdir, repositoryRoot);
-  const hasLocalBin = localCli !== null;
-  if (!hasLocalBin && !prismaVersion) {
+  // A repository still on Prisma ORM 6 or 7 carries that version's CLI, which
+  // has no deploy command. Running it can only fail, so the deploy goes to the
+  // prisma-version input instead.
+  const localCliDeploys = localCli !== null && hasDeployCommand(localCli.version);
+  if (localCli === null && !prismaVersion) {
     await fail(
       "config",
       `no prisma CLI in node_modules from ${workdir} up to the repository root: add prisma as a devDependency at the version that matches your app's @prisma/composer (the CLI and the app must be on the same Composer version), or set the prisma-version input`,
+    );
+  }
+  if (localCli !== null && !localCliDeploys) {
+    if (!prismaVersion) {
+      await fail(
+        "config",
+        `the prisma CLI in node_modules is ${localCli.version}, which has no ${mode} command (it arrived with prisma 8): set the prisma-version input to the prisma 8 version that matches your app's @prisma/composer, and the action runs that version instead of the installed one`,
+      );
+    }
+    log(
+      `the prisma CLI in node_modules is ${localCli.version}, which has no ${mode} command; running prisma@${prismaVersion} from the prisma-version input instead`,
     );
   }
 
@@ -405,9 +421,10 @@ if (singleApp) {
     mode,
     deployConfig ? null : modulePath,
     environment,
-    localCli ? localCli.version : prismaVersion,
+    localCliDeploys ? localCli.version : prismaVersion,
+    configPath,
   );
-  cliCommand = selectPrismaCliCommand(prismaVersion, hasLocalBin, composerArgs);
+  cliCommand = selectPrismaCliCommand(prismaVersion, localCliDeploys, composerArgs);
 }
 const [cliCmd, cliArgs, cliLabel] = cliCommand;
 log(cliLabel);

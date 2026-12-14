@@ -452,3 +452,93 @@ test("an app in prisma.config.ts installs where the lockfile is when it is above
   assert.match(readFileSync(join(dir, "install-args"), "utf8"), /npm ci\n.*\/workspace\n$/);
   assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--environment", "feat-x"]);
 });
+
+// A stub `bunx` that records its arguments and prints the result line, as
+// `bunx --bun -p prisma@<version> prisma deploy` does.
+const BUNX_DEPLOYS = `#!/bin/sh
+printf '%s\\n' "$@" > "$RUNNER_TEMP/bunx-args"
+cat <<'RESULT'
+${RESULT_LINE}
+RESULT
+`;
+// A Composer module in a repository whose own prisma CLI is at `version`.
+const moduleWithPrisma = (version) => {
+  const app = composerApp({ "module.ts": "", "node_modules/prisma/package.json": JSON.stringify({ version }) });
+  return { files: app.files, bins: { ...app.bins, bunx: BUNX_DEPLOYS } };
+};
+const bunxArgs = (dir) => readFileSync(join(dir, "bunx-args"), "utf8").trim().split("\n");
+
+test("runs the prisma-version CLI when the installed prisma is older than 8", () => {
+  const { result, outputs, dir } = runMain(
+    { ...COMPOSER_INPUTS, "prisma-version": "8.0.0-rc.35" },
+    OFFLINE,
+    moduleWithPrisma("6.19.1"),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(
+    result.stdout,
+    /^the prisma CLI in node_modules is 6\.19\.1, which has no deploy command; running prisma@8\.0\.0-rc\.35 from the prisma-version input instead$/m,
+  );
+  assert.match(result.stdout, /^composer=prisma@8\.0\.0-rc\.35 \(bunx fallback\)$/m);
+  // The arguments follow the CLI that runs, not the installed one.
+  assert.deepEqual(bunxArgs(dir), ["--bun", "-p", "prisma@8.0.0-rc.35", "prisma", "deploy", "--entry", "module.ts", "--environment", "feat-x"]);
+  assert.match(outputs, /^outcome=succeeded$/m);
+});
+
+test("refuses an installed prisma older than 8 when no prisma-version is set, and names the version", () => {
+  const { result, outputs } = runMain(COMPOSER_INPUTS, OFFLINE, moduleWithPrisma("6.19.1"));
+  assert.equal(result.status, 1);
+  assert.match(outputs, /^outcome=failed$/m);
+  assert.match(
+    result.stdout,
+    /::error::config failed: the prisma CLI in node_modules is 6\.19\.1, which has no deploy command \(it arrived with prisma 8\): set the prisma-version input/,
+  );
+  assert.doesNotMatch(result.stdout, /::group::deploy/);
+});
+
+test("an installed prisma 8 still deploys with its own CLI, whatever prisma-version says", () => {
+  const { result, dir } = runMain(
+    { ...COMPOSER_INPUTS, "prisma-version": "8.0.0-rc.35" },
+    OFFLINE,
+    moduleWithPrisma("8.0.0-rc.33"),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /^composer=local prisma CLI \(bun run --bun\)$/m);
+  assert.deepEqual(bunArgs(dir), ["run", "--bun", "prisma", "deploy", "--entry", "module.ts", "--environment", "feat-x"]);
+});
+
+test("the config input reaches the CLI as --config", () => {
+  const { result, dir } = runMain(
+    { ...COMPOSER_INPUTS, config: "prisma.compute.config.ts" },
+    OFFLINE,
+    moduleWithPrisma("8.0.0-rc.33"),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(bunArgs(dir), [
+    "run", "--bun", "prisma", "deploy", "--entry", "module.ts", "--environment", "feat-x", "--config", "prisma.compute.config.ts",
+  ]);
+});
+
+test("the config input reaches the CLI as --config in single-app mode too", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, config: "prisma.compute.config.ts", "prisma-version": "8.0.0-rc.43" },
+    OFFLINE,
+    SINGLE_APP,
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(npxArgs(dir), [
+    "--yes", "prisma@8.0.0-rc.43", "deploy", "--environment", "feat-x", "--config", "prisma.compute.config.ts",
+  ]);
+});
+
+test("single-app mode fetches the prisma-version CLI when the repository's own prisma is Prisma ORM 6", () => {
+  const { result, dir } = runMain(
+    { ...OFFLINE_INPUTS, config: "prisma.compute.config.ts", "prisma-version": "8.0.0-rc.43" },
+    OFFLINE,
+    withConfig("package-lock.json", { npm: installsPrisma("6.19.1") }),
+  );
+  assert.equal(result.status, 0, result.stdout);
+  assert.deepEqual(npxArgs(dir), [
+    "--yes", "prisma@8.0.0-rc.43", "deploy", "--environment", "feat-x", "--config", "prisma.compute.config.ts",
+  ]);
+});

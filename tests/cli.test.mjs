@@ -5,6 +5,7 @@ import {
   deploySection,
   findDeployConfig,
   findLocalPrismaCli,
+  hasDeployCommand,
   isSupportedBunVersion,
   selectPrismaCliCommand,
   deploysWithoutComposerModule,
@@ -479,4 +480,51 @@ test("a missing parent file, a parent that is not a literal, and a parent cycle 
     "b.config.ts": 'export default definePrismaConfig({ parent: "./prisma.config.ts" });',
   });
   assert.throws(() => findDeployConfig(cycle, cycle), /the prisma\.config\.ts chain returns to/);
+});
+
+test("a prisma CLI older than 8 has no deploy command", () => {
+  assert.equal(hasDeployCommand("6.19.1"), false);
+  assert.equal(hasDeployCommand("7.10.1"), false);
+  assert.equal(hasDeployCommand("5.22.0"), false);
+});
+
+test("prisma 8 and later have the deploy command", () => {
+  assert.equal(hasDeployCommand("8.0.0-rc.33"), true);
+  assert.equal(hasDeployCommand("8.0.0"), true);
+  assert.equal(hasDeployCommand("9.1.0"), true);
+  assert.equal(hasDeployCommand("10.0.0"), true);
+});
+
+test("an unreadable version keeps the repository's own CLI", () => {
+  assert.equal(hasDeployCommand(""), true);
+  assert.equal(hasDeployCommand("workspace:*"), true);
+});
+
+test("passes the config input as --config after the other arguments", () => {
+  assert.deepEqual(composerArguments("deploy", "module.ts", "pr-7", "8.0.0-rc.35", "prisma.compute.config.ts"), [
+    "deploy",
+    "--entry",
+    "module.ts",
+    "--environment",
+    "pr-7",
+    "--config",
+    "prisma.compute.config.ts",
+  ]);
+});
+
+test("passes no --config when the input is empty", () => {
+  assert.deepEqual(composerArguments("deploy", "module.ts", "", "8.0.0-rc.35", ""), ["deploy", "--entry", "module.ts"]);
+  assert.deepEqual(composerArguments("deploy", "module.ts", "", "8.0.0-rc.35"), ["deploy", "--entry", "module.ts"]);
+});
+
+test("single-app mode passes the config input as --config", () => {
+  assert.deepEqual(singleAppCliCommand("8.1.0", "pr-7", "", null, "prisma.compute.config.ts")[1], [
+    "--yes",
+    "prisma@8.1.0",
+    "deploy",
+    "--environment",
+    "pr-7",
+    "--config",
+    "prisma.compute.config.ts",
+  ]);
 });
