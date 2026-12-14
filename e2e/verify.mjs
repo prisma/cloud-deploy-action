@@ -1,9 +1,11 @@
 // Checks a deploy made by the action in CI: its outputs, then that the
-// deployed service answers for the environment it was deployed to.
+// deployed service answers with the body this run gave it: EXPECTED_BODY, or
+// the environment it was deployed to.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 
-const { OUTCOME, URL, URLS, REPORT_PATH, ENVIRONMENT } = process.env;
+const { OUTCOME, URL, URLS, REPORT_PATH, ENVIRONMENT, EXPECTED_BODY } = process.env;
+const expectedBody = EXPECTED_BODY ? JSON.parse(EXPECTED_BODY) : { environment: ENVIRONMENT };
 
 assert.equal(OUTCOME, "succeeded", `outcome is "${OUTCOME}"; a missing PRISMA_SERVICE_TOKEN secret gives skipped-no-credential`);
 assert.match(URL, /^https:\/\//, `url output is "${URL}"`);
@@ -16,8 +18,8 @@ for (;;) {
     const response = await fetch(URL, { signal: AbortSignal.timeout(15_000) });
     if (response.ok) {
       const body = await response.json();
-      assert.deepEqual(body, { environment: ENVIRONMENT });
-      console.log(`${URL} answered for environment ${ENVIRONMENT}`);
+      assert.deepEqual(body, expectedBody);
+      console.log(`${URL} answered ${JSON.stringify(body)}`);
       break;
     }
     console.log(`${URL} answered ${response.status}; retrying`);

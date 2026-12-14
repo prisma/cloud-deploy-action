@@ -57,6 +57,19 @@ export function failurePatch(existing, failingStep, errorText) {
 }
 
 /**
+ * The ::error line for a failed step. It names the failure the Prisma CLI
+ * reported on the build, because the step's exit status does not say why.
+ */
+export function failureErrorCommand(existing, failingStep, errorText) {
+  if (!existing?.errorMessage) return `::error::${failingStep} failed: ${errorText}`;
+  const escapeData = (value) => value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+  const title = existing.failingStep
+    ? ` title=${escapeData(existing.failingStep).replaceAll(":", "%3A").replaceAll(",", "%2C")}`
+    : "";
+  return `::error${title}::${escapeData(existing.errorMessage)}`;
+}
+
+/**
  * Calls fn(). On any rejection logs a single warning line and returns null
  * instead of throwing, so a reporting failure never fails the calling step.
  */
