@@ -110,6 +110,18 @@ test("reads every service URL from the deploy result and picks the root service"
   });
 });
 
+test("reads service URLs from a result whose nodes are not nested under summary", () => {
+  const { envelope } = JSON.parse(KEEL_RESULT);
+  const { app, nodes } = envelope.result.summary;
+  const line = JSON.stringify({
+    kind: "result",
+    commandId: "deploy",
+    envelope: { ...envelope, result: { app: { name: app }, environment: "feat-x", nodes, durationMs: 1200 } },
+  });
+  assert.deepEqual(deployedUrlsFromOutput(`${line}\n`), deployedUrlsFromOutput(`${KEEL_RESULT}\n`));
+  assert.equal(deployedUrlsFromOutput(line).url, "https://app.fra.prisma.build");
+});
+
 test("ignores other commands' result lines and non-JSON output", () => {
   const skills = JSON.stringify({ kind: "result", envelope: { commandId: "skills.sync", result: {} } });
   const output = [skills, "Done: 41 succeeded", KEEL_RESULT].join("\n");
