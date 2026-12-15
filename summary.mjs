@@ -15,7 +15,9 @@ function isRunReport(report) {
     Number.isInteger(report.version) &&
     (report.outcome === "succeeded" || report.outcome === "failed") &&
     (report.app == null || typeof report.app === "string" || typeof report.app?.name === "string") &&
-    (report.failure == null || isObject(report.failure)) &&
+    (report.failure == null ||
+      (isObject(report.failure) &&
+        (typeof report.failure.summary === "string" || typeof report.failure.message === "string"))) &&
     Array.isArray(report.nodes) &&
     report.nodes.every(
       (node) =>

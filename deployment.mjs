@@ -35,7 +35,7 @@ function topLevelAddress(addresses) {
  * Every deployed service's public URL, keyed by its Composer address, read
  * from the `deploy` result line the Prisma CLI prints to stdout
  * (`{"kind":"result","envelope":{"commandId":"deploy","result":{"nodes":…}}}`;
- * CLIs before engine 0.11.0 nest the nodes under `result.summary`).
+ * earlier releases nest the nodes under `result.summary`).
  * `url` is the service nested least deeply, falling back to the first
  * `.prisma.build` address in the text for CLIs that print no result line.
  */

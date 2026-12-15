@@ -152,7 +152,10 @@ test("a version 3 report leaves out absent fields and names the app as an object
   const report = readRunReport(path, 0);
   assert.notEqual(report, null);
   const summary = renderJobSummary({ ...RUN, environment: "feat-x", outcome: "succeeded", report });
-  assert.match(summary, /^### ✅ Deployed `pdp-control-plane-console` to `feat-x`\n/);
+  assert.equal(
+    summary,
+    renderJobSummary({ ...RUN, environment: "feat-x", outcome: "succeeded", report: { ...PRODUCTION_REPORT, version: 3 } }),
+  );
 });
 
 test("a failed version 3 report shows its failure diagnostic's summary", () => {
@@ -280,6 +283,7 @@ test("readRunReport treats a report without the fields the action reads as missi
     { ...PRODUCTION_REPORT, version: "1" },
     { ...PRODUCTION_REPORT, outcome: "running" },
     { ...PRODUCTION_REPORT, failure: "boom" },
+    { ...PRODUCTION_REPORT, failure: { code: "DEPLOY.FAILED" } },
     { ...PRODUCTION_REPORT, app: 7 },
     { ...PRODUCTION_REPORT, app: { name: 7 } },
     { ...PRODUCTION_REPORT, nodes: [null] },
