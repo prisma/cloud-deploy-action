@@ -6,16 +6,16 @@ const isObject = (value) => typeof value === "object" && value !== null;
 
 /**
  * Whether `report` has the fields renderJobSummary and the URL outputs read.
- * The version is not checked: a new version that keeps these fields (as
- * version 2 did, renaming only `stage`) still works.
+ * The version is not checked. Version 3 leaves out absent fields instead of
+ * writing `null`, makes `app` an object and `failure` a diagnostic.
  */
 function isRunReport(report) {
   return (
     isObject(report) &&
     Number.isInteger(report.version) &&
     (report.outcome === "succeeded" || report.outcome === "failed") &&
-    (report.app === null || typeof report.app === "string") &&
-    (report.failure === null || isObject(report.failure)) &&
+    (report.app == null || typeof report.app === "string" || typeof report.app?.name === "string") &&
+    (report.failure == null || isObject(report.failure)) &&
     Array.isArray(report.nodes) &&
     report.nodes.every(
       (node) =>
@@ -80,7 +80,8 @@ export function readRunReport(path, notBefore, warn = () => {}) {
  */
 export function renderJobSummary({ outcome, mode, environment, sha, ref, buildId, report, reportPath, urls = {}, cause }) {
   const target = environment ? `\`${environment}\`` : "production";
-  const app = report?.app ? `\`${report.app}\` ` : "";
+  const appName = typeof report?.app === "string" ? report.app : report?.app?.name;
+  const app = appName ? `\`${appName}\` ` : "";
   const heading =
     outcome === "skipped-no-credential"
       ? "⏭ Skipped: no credential"
@@ -130,7 +131,7 @@ export function renderJobSummary({ outcome, mode, environment, sha, ref, buildId
 
   if (outcome === "failed") {
     const failure = report?.failure;
-    const text = failure ? `${failure.code}: ${failure.message}` : cause;
+    const text = failure ? `${failure.code}: ${failure.summary ?? failure.message}` : cause;
     if (text) lines.push("#### Cause", "", "```text", text, "```", "");
   }
 

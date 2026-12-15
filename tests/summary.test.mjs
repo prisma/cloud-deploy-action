@@ -144,6 +144,43 @@ DEPLOY.PREFLIGHT_FAILED: 1 required setting has no value: TOLT_PUBLIC_API_KEY.
   );
 });
 
+test("a version 3 report leaves out absent fields and names the app as an object", () => {
+  const dir = mkdtempSync(join(tmpdir(), "summary-test-"));
+  const path = join(dir, "report.json");
+  const { app, stage, failure, ...rest } = PRODUCTION_REPORT;
+  writeFileSync(path, JSON.stringify({ ...rest, version: 3, app: { name: app }, environment: "feat-x" }));
+  const report = readRunReport(path, 0);
+  assert.notEqual(report, null);
+  const summary = renderJobSummary({ ...RUN, environment: "feat-x", outcome: "succeeded", report });
+  assert.match(summary, /^### ✅ Deployed `pdp-control-plane-console` to `feat-x`\n/);
+});
+
+test("a failed version 3 report shows its failure diagnostic's summary", () => {
+  const dir = mkdtempSync(join(tmpdir(), "summary-test-"));
+  const path = join(dir, "report.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      version: 3,
+      outcome: "failed",
+      environment: "feat-x",
+      nodes: [],
+      failure: {
+        code: "DEPLOY.PREFLIGHT_FAILED",
+        severity: "error",
+        summary: "1 required setting has no value: TOLT_PUBLIC_API_KEY.",
+        nextActions: [],
+        meta: { reasons: [] },
+      },
+    }),
+  );
+  const report = readRunReport(path, 0);
+  assert.notEqual(report, null);
+  const summary = renderJobSummary({ ...RUN, environment: "feat-x", outcome: "failed", report, cause: "deploy failed: exited with status 1" });
+  assert.match(summary, /^### ❌ Deploy failed\n/);
+  assert.match(summary, /\nDEPLOY\.PREFLIGHT_FAILED: 1 required setting has no value: TOLT_PUBLIC_API_KEY\.\n/);
+});
+
 test("without a report, a failure shows the action's own error and no report section", () => {
   assert.equal(
     renderJobSummary({ ...RUN, outcome: "failed", report: null, cause: "build failed: npm run build exited with status 2" }),
@@ -243,6 +280,8 @@ test("readRunReport treats a report without the fields the action reads as missi
     { ...PRODUCTION_REPORT, version: "1" },
     { ...PRODUCTION_REPORT, outcome: "running" },
     { ...PRODUCTION_REPORT, failure: "boom" },
+    { ...PRODUCTION_REPORT, app: 7 },
+    { ...PRODUCTION_REPORT, app: { name: 7 } },
     { ...PRODUCTION_REPORT, nodes: [null] },
     { ...PRODUCTION_REPORT, nodes: [{ address: "app", entities: {} }] },
     { ...PRODUCTION_REPORT, nodes: [{ address: "app", entities: [null] }] },
