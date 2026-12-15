@@ -34,7 +34,8 @@ function topLevelAddress(addresses) {
 /**
  * Every deployed service's public URL, keyed by its Composer address, read
  * from the `deploy` result line the Prisma CLI prints to stdout
- * (`{"kind":"result","envelope":{"commandId":"deploy","result":{"summary":…}}}`).
+ * (`{"kind":"result","envelope":{"commandId":"deploy","result":{"nodes":…}}}`;
+ * CLIs before engine 0.11.0 nest the nodes under `result.summary`).
  * `url` is the service nested least deeply, falling back to the first
  * `.prisma.build` address in the text for CLIs that print no result line.
  */
@@ -48,7 +49,8 @@ export function deployedUrlsFromOutput(output) {
       continue;
     }
     if (parsed?.kind !== "result" || parsed.envelope?.commandId !== "deploy") continue;
-    for (const node of parsed.envelope.result?.summary?.nodes ?? []) {
+    const result = parsed.envelope.result;
+    for (const node of result?.nodes ?? result?.summary?.nodes ?? []) {
       const entity = (node.entities ?? []).find((e) => e.kind === "compute-service" && e.url);
       if (entity) urls[node.address] = entity.url;
     }
