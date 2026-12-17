@@ -21,13 +21,13 @@ function prisma(...args) {
 
 function projects() {
   const listed = prisma("project", "list");
-  if (!listed.ok) throw new Error(`prisma project list failed: ${JSON.stringify(listed.error ?? listed.diagnostics)}`);
+  if (!listed.ok) throw new Error(`prisma project list failed: ${JSON.stringify(listed.error)}`);
   return listedItems(listed).filter((project) => RUN_PROJECT_RE.test(project.name));
 }
 
 function deleteProject({ id, name }) {
   const deleted = prisma("project", "delete", id, "--confirm", id);
-  console.log(deleted.ok ? `deleted Project ${name}` : `could not delete Project ${name}: ${JSON.stringify(deleted.error ?? deleted.diagnostics)}`);
+  console.log(deleted.ok ? `deleted Project ${name}` : `could not delete Project ${name}: ${JSON.stringify(deleted.error)}`);
   return deleted.ok;
 }
 

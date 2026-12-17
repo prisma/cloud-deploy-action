@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function environments(): string[] {
   const listed = Bun.spawnSync(['bun', 'run', '--bun', 'prisma', 'branch', 'list', '--project', APP_NAME, '--json']);
   const envelope = readEnvelope(listed.stdout.toString());
-  if (!envelope) throw new Error(`prisma branch list printed no JSON:\n${listed.stdout}${listed.stderr}`);
+  if (!envelope) throw new Error(`prisma branch list printed no result:\n${listed.stdout}${listed.stderr}`);
   if (!envelope.ok) throw new Error(`prisma branch list failed:\n${listed.stdout}${listed.stderr}`);
   return listedItems(envelope).map((branch: { name: string }) => branch.name);
 }

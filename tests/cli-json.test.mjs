@@ -14,8 +14,11 @@ const RC45_BRANCH_LIST =
 const RC45_FAILED_DELETE =
   '{"formatVersion":1,"ok":false,"commandId":"project.delete","exitCode":2,"error":{"code":"PROJECT.NOT_FOUND","summary":"Project not found"},"diagnostics":[],"nextActions":[]}';
 
+const RC43_FAILED_DELETE =
+  '{"kind":"result","envelope":{"ok":false,"commandId":"project.delete","error":{"code":"PROJECT.NOT_FOUND","summary":"Project not found"},"diagnostics":[],"nextActions":[]},"commandId":"project.delete","timestamp":"2026-12-17T18:17:08.930Z"}';
+
 test("reads the result line up to rc.43, among other output", () => {
-  const envelope = readEnvelope(`Fetching projects\n${RC43_PROJECT_LIST}\n`);
+  const envelope = readEnvelope(`Fetching projects\n{"progress":1}\n${RC43_PROJECT_LIST}\n`);
   assert.equal(envelope.ok, true);
   assert.deepEqual(listedItems(envelope), [{ name: "a", id: "proj_a", status: null }]);
 });
@@ -26,10 +29,17 @@ test("reads the bare envelope from rc.45", () => {
   assert.deepEqual(listedItems(envelope), [{ id: "proj_a", name: "a" }]);
 });
 
-test("reads a failure from rc.45", () => {
-  const envelope = readEnvelope(RC45_FAILED_DELETE);
-  assert.equal(envelope.ok, false);
-  assert.equal(envelope.error.code, "PROJECT.NOT_FOUND");
+test("reads a failure in either form", () => {
+  for (const output of [RC43_FAILED_DELETE, RC45_FAILED_DELETE]) {
+    const envelope = readEnvelope(output);
+    assert.equal(envelope.ok, false);
+    assert.equal(envelope.error.code, "PROJECT.NOT_FOUND");
+  }
+});
+
+test("names the command when a result holds no list", () => {
+  assert.throws(() => listedItems({ ok: true, commandId: "project.list", result: { count: 0 } }), /project\.list returned no list/);
+  assert.throws(() => listedItems({ ok: true, commandId: "project.list" }), /project\.list returned no list/);
 });
 
 test("lists branches named after the resource up to rc.43, and as items from rc.45", () => {

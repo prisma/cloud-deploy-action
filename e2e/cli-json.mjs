@@ -1,11 +1,8 @@
-// Reads what `prisma <command> --json` prints. The e2e cleanup runs both the
-// app's pinned CLI and prisma@latest, so it reads the form before 8.0.0-rc.45
-// as well as the one from rc.45 on.
-
 /**
- * The command's envelope (`{ ok, commandId, result | error, … }`), or
- * undefined when no line of the output holds one. Up to rc.43 it is wrapped in
- * a `{"kind":"result","envelope":…}` line; from rc.45 the line is the envelope.
+ * The envelope (`{ ok, commandId, result | error, … }`) that `prisma <command>
+ * --json` printed, or undefined when no line holds one. Up to 8.0.0-rc.43 it
+ * is wrapped in a `{"kind":"result","envelope":…}` line; from rc.45 the line
+ * is the envelope.
  *
  * @param {string} stdout
  */
@@ -23,13 +20,14 @@ export function readEnvelope(stdout) {
 }
 
 /**
- * The entries a successful list command returned. Before rc.45 some lists
- * named their array after the resource (`branches`); from rc.45 every list
- * calls it `items`.
+ * The entries a successful list command returned: `items` from rc.45, and
+ * `branches` from `branch list` before it.
  *
- * @param {{ result: Record<string, unknown> }} envelope
+ * @param {{ commandId: string, result?: Record<string, unknown> }} envelope
  * @returns {any[]}
  */
-export function listedItems({ result }) {
-  return result.items ?? Object.values(result).find(Array.isArray);
+export function listedItems(envelope) {
+  const items = envelope.result?.items ?? envelope.result?.branches;
+  if (!Array.isArray(items)) throw new Error(`${envelope.commandId} returned no list: ${JSON.stringify(envelope.result)}`);
+  return items;
 }
