@@ -4,6 +4,7 @@
 // named cloud-deploy-action-e2e-single-<run id>-<attempt>-<matrix entry>. A
 // leftover that will not go away fails the job only once it is a day old.
 import { spawnSync } from "node:child_process";
+import { listedItems, readEnvelope } from "./cli-json.mjs";
 import { finishedRun } from "./finished-run.mjs";
 
 const RUN_PROJECT_RE = /^cloud-deploy-action-e2e-single-(\d+)-\d+(?:-[a-z]+)?$/;
@@ -13,24 +14,20 @@ if (!RUN_PROJECT_RE.test(PROJECT)) throw new Error(`refusing to delete "${PROJEC
 
 function prisma(...args) {
   const run = spawnSync("npx", ["--yes", "prisma@latest", ...args, "--json"], { encoding: "utf8" });
-  for (const line of run.stdout.split("\n")) {
-    try {
-      const { kind, envelope } = JSON.parse(line);
-      if (kind === "result") return envelope;
-    } catch {}
-  }
+  const envelope = readEnvelope(run.stdout);
+  if (envelope) return envelope;
   throw new Error(`prisma ${args.join(" ")} printed no result:\n${run.stdout}${run.stderr}`);
 }
 
 function projects() {
   const listed = prisma("project", "list");
-  if (!listed.ok) throw new Error(`prisma project list failed: ${JSON.stringify(listed.diagnostics)}`);
-  return listed.result.items.filter((project) => RUN_PROJECT_RE.test(project.name));
+  if (!listed.ok) throw new Error(`prisma project list failed: ${JSON.stringify(listed.error ?? listed.diagnostics)}`);
+  return listedItems(listed).filter((project) => RUN_PROJECT_RE.test(project.name));
 }
 
 function deleteProject({ id, name }) {
   const deleted = prisma("project", "delete", id, "--confirm", id);
-  console.log(deleted.ok ? `deleted Project ${name}` : `could not delete Project ${name}: ${JSON.stringify(deleted.diagnostics)}`);
+  console.log(deleted.ok ? `deleted Project ${name}` : `could not delete Project ${name}: ${JSON.stringify(deleted.error ?? deleted.diagnostics)}`);
   return deleted.ok;
 }
 
