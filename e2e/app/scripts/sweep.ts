@@ -3,6 +3,7 @@
 // e2e-<run id>-<attempt>-<matrix entry>, so a run that is still going keeps its
 // environment. A leftover that will not go away fails the sweep only once it is
 // a day old, so one stuck destroy does not fail every run straight away.
+import { listedItems, readEnvelope } from '../../cli-json.mjs';
 import { finishedRun } from '../../finished-run.mjs';
 import { APP_NAME } from '../app-name.ts';
 import { destroyEnvironment } from './environments.ts';
@@ -11,14 +12,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function environments(): string[] {
   const listed = Bun.spawnSync(['bun', 'run', '--bun', 'prisma', 'branch', 'list', '--project', APP_NAME, '--json']);
-  let output;
-  try {
-    output = JSON.parse(listed.stdout.toString());
-  } catch {
-    throw new Error(`prisma branch list printed no JSON:\n${listed.stdout}${listed.stderr}`);
-  }
-  if (!output.envelope?.ok) throw new Error(`prisma branch list failed:\n${listed.stdout}${listed.stderr}`);
-  return output.envelope.result.branches.map((branch: { name: string }) => branch.name);
+  const envelope = readEnvelope(listed.stdout.toString());
+  if (!envelope) throw new Error(`prisma branch list printed no result:\n${listed.stdout}${listed.stderr}`);
+  if (!envelope.ok) throw new Error(`prisma branch list failed:\n${listed.stdout}${listed.stderr}`);
+  return listedItems(envelope).map((branch: { name: string }) => branch.name);
 }
 
 const undestroyedOld: string[] = [];
