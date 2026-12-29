@@ -6,18 +6,25 @@ const TIMEOUT_MS = 15_000;
 
 async function requestJson(name, url, init, { fetchImpl, wait }) {
   for (let attempt = 1; ; attempt++) {
-    const response = await fetchImpl(url, {
-      ...init,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    }).catch((error) => ({ networkError: error.message }));
-    if (response.ok) return response.json();
+    let response;
+    let body = null;
+    let reason;
+    try {
+      response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      body = await response.json();
+      if (response.ok) return body;
+    } catch (error) {
+      reason = error.message;
+    }
 
-    const body = response.networkError ? null : await response.json().catch(() => null);
-    const reason = response.networkError ?? body?.errorDescription ?? body?.error?.message;
-    const message = `${name}: ${reason ?? `status ${response.status}`}`;
-    if (response.status < 500 || attempt === ATTEMPTS) throw new Error(message);
+    const refused = response && response.status >= 400 && response.status < 500;
+    if (response && !response.ok) {
+      reason = body?.errorDescription ?? body?.error?.message ?? `status ${response.status}`;
+    }
+    const message = `${name}: ${reason}`;
+    if (refused || attempt === ATTEMPTS) throw new Error(message);
 
-    const seconds = Number(response.headers?.get("retry-after")) || 5;
+    const seconds = Number(response?.headers.get("retry-after")) || 5;
     console.log(`${message}. Trying again in ${seconds} seconds.`);
     await wait(seconds * 1000);
   }
@@ -53,6 +60,6 @@ export async function login(env, { fetchImpl = fetch, wait = sleep } = {}) {
   const password = await githubToken(data.audience);
   return {
     password,
-    databaseUrl: `postgres://${data.username}:${password}@db.prisma.io:5432/postgres?sslmode=verify-full`,
+    databaseUrl: `postgres://${encodeURIComponent(data.username)}:${password}@db.prisma.io:5432/postgres?sslmode=verify-full`,
   };
 }

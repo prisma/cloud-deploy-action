@@ -232,7 +232,7 @@ Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
 
 `prisma/cloud-deploy-action/postgres-login` is a separate, smaller action. It sets `DATABASE_URL` for the next steps of a job, so you can run migrations or scripts without saving a database password in GitHub. It logs in with the job's GitHub OIDC token. It does not deploy anything.
 
-Turn on **GitHub Actions database login** in your project's settings in the Prisma Console, then add the step right before the one that connects:
+Turn on **GitHub Actions database login** in your project's settings in the Prisma Console, then add the step right before the one that connects. This example runs Prisma ORM 8 migrations:
 
 ```yaml
 permissions:

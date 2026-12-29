@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { login } from "../postgres-login/login.mjs";
 
@@ -50,18 +54,19 @@ test("reports a refused login without trying again", async () => {
   assert.deepEqual(waits, []);
 });
 
-test("waits for a database that is not ready, and tries again after a network error", async () => {
+test("waits for a database that is not ready, and tries again after a network error or a cut-off response", async () => {
   const waits = [];
   const result = await login(githubEnv, {
     fetchImpl: fakeFetch(
       refused(503, "Token configuration not yet synced", { "retry-after": "30" }),
       new Error("socket hang up"),
+      new Response("{", { status: 200 }),
       found(),
     ),
     wait: async (ms) => waits.push(ms),
   });
   assert.equal(result.password, "token-for-prisma-postgres:user1");
-  assert.deepEqual(waits, [30_000, 5_000]);
+  assert.deepEqual(waits, [30_000, 5_000, 5_000]);
 });
 
 test("stops when the database never becomes ready", async () => {
@@ -69,5 +74,22 @@ test("stops when the database never becomes ready", async () => {
   await assert.rejects(
     login(githubEnv, { fetchImpl: fakeFetch(...responses), wait: async () => {} }),
     /not yet synced/,
+  );
+});
+
+test("the action hides the password and sets DATABASE_URL", () => {
+  const main = readFileSync("postgres-login/action.yml", "utf8").match(/^  main: (.+)$/m)[1];
+  const envFile = join(mkdtempSync(join(tmpdir(), "postgres-login-")), "env");
+  const stub = `globalThis.fetch = async () => Response.json({ value: "jwt", data: { username: "user1", audience: "a" } });`;
+  const { status, stdout } = spawnSync(
+    process.execPath,
+    ["--import", `data:text/javascript,${encodeURIComponent(stub)}`, join("postgres-login", main)],
+    { env: { ...process.env, ...githubEnv, GITHUB_ENV: envFile }, encoding: "utf8" },
+  );
+  assert.equal(status, 0);
+  assert.match(stdout, /^::add-mask::jwt$/m);
+  assert.equal(
+    readFileSync(envFile, "utf8"),
+    "DATABASE_URL=postgres://user1:jwt@db.prisma.io:5432/postgres?sslmode=verify-full\n",
   );
 });
