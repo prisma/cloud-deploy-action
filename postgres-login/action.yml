@@ -1,0 +1,8 @@
+name: Log in to Prisma Postgres
+description: Get a connection string for Prisma Postgres, using GitHub OIDC instead of a saved password
+outputs:
+  database-url:
+    description: Connection string for the database of the job's branch. New connections work for 5 minutes
+runs:
+  using: node24
+  main: main.mjs

@@ -228,6 +228,27 @@ Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
 - Install detection covers npm and bun lockfiles. Repositories using pnpm or yarn need an explicit `install-command`, and deploys are not tested against them yet.
 - Workflow runs triggered from forks receive no OIDC token from GitHub, so they skip deploying unless a `PRISMA_SERVICE_TOKEN` secret is provided.
 
+## Log in to Prisma Postgres
+
+`prisma/cloud-deploy-action/postgres-login` is a separate, smaller action. It gives a job a connection string in its `database-url` output, so you can run migrations or scripts without saving a database password in GitHub. It logs in with the job's GitHub OIDC token. It does not deploy anything.
+
+Turn on **GitHub Actions database login** in your project's settings in the Prisma Console, then add the step right before the one that connects. This example runs Prisma ORM 8 migrations:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+
+# ...
+      - uses: prisma/cloud-deploy-action/postgres-login@v1
+        id: login
+      - run: npx prisma db migrate --db "$DATABASE_URL"
+        env:
+          DATABASE_URL: ${{ steps.login.outputs.database-url }}
+```
+
+The connection string is not added to the environment of other steps. Every step in the job can still log in by itself, because `id-token: write` applies to the whole job, so use only steps you trust in it. The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
+
 ## Troubleshooting
 
 - Connecting a repository in the Prisma Console runs a setup job that opens a pull request adding the Quick-start workflow above. If that job fails (its install step resolves dependencies from scratch, so it can fail on peer-dependency conflicts a committed lockfile would avoid), no pull request appears and nothing in the Console points back here. Add the Quick-start workflow by hand instead; the OIDC exchange works as soon as the repository is connected, whether or not the setup job succeeded.
