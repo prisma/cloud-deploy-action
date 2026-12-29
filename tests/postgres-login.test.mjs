@@ -77,19 +77,19 @@ test("stops when the database never becomes ready", async () => {
   );
 });
 
-test("the action hides the password and sets DATABASE_URL", () => {
+test("the action hides the password and sets the database-url output", () => {
   const main = readFileSync("postgres-login/action.yml", "utf8").match(/^  main: (.+)$/m)[1];
-  const envFile = join(mkdtempSync(join(tmpdir(), "postgres-login-")), "env");
+  const outputFile = join(mkdtempSync(join(tmpdir(), "postgres-login-")), "output");
   const stub = `globalThis.fetch = async () => Response.json({ value: "jwt", data: { username: "user1", audience: "a" } });`;
   const { status, stdout } = spawnSync(
     process.execPath,
     ["--import", `data:text/javascript,${encodeURIComponent(stub)}`, join("postgres-login", main)],
-    { env: { ...process.env, ...githubEnv, GITHUB_ENV: envFile }, encoding: "utf8" },
+    { env: { ...process.env, ...githubEnv, GITHUB_OUTPUT: outputFile }, encoding: "utf8" },
   );
   assert.equal(status, 0);
   assert.match(stdout, /^::add-mask::jwt$/m);
   assert.equal(
-    readFileSync(envFile, "utf8"),
-    "DATABASE_URL=postgres://user1:jwt@db.prisma.io:5432/postgres?sslmode=verify-full\n",
+    readFileSync(outputFile, "utf8"),
+    "database-url=postgres://user1:jwt@db.prisma.io:5432/postgres?sslmode=verify-full\n",
   );
 });

@@ -230,7 +230,7 @@ Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
 
 ## Log in to Prisma Postgres
 
-`prisma/cloud-deploy-action/postgres-login` is a separate, smaller action. It sets `DATABASE_URL` for the next steps of a job, so you can run migrations or scripts without saving a database password in GitHub. It logs in with the job's GitHub OIDC token. It does not deploy anything.
+`prisma/cloud-deploy-action/postgres-login` is a separate, smaller action. It gives a job a connection string in its `database-url` output, so you can run migrations or scripts without saving a database password in GitHub. It logs in with the job's GitHub OIDC token. It does not deploy anything.
 
 Turn on **GitHub Actions database login** in your project's settings in the Prisma Console, then add the step right before the one that connects. This example runs Prisma ORM 8 migrations:
 
@@ -241,10 +241,13 @@ permissions:
 
 # ...
       - uses: prisma/cloud-deploy-action/postgres-login@v1
+        id: login
       - run: npx prisma db migrate --db "$DATABASE_URL"
+        env:
+          DATABASE_URL: ${{ steps.login.outputs.database-url }}
 ```
 
-The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
+Only a step that you pass the output to can read the connection string. The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
 
 ## Troubleshooting
 
