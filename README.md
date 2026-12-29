@@ -247,7 +247,7 @@ permissions:
           DATABASE_URL: ${{ steps.login.outputs.database-url }}
 ```
 
-Only a step that you pass the output to can read the connection string. The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
+The connection string is not added to the environment of other steps. Every step in the job can still log in by itself, because `id-token: write` applies to the whole job, so use only steps you trust in it. The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
 
 ## Troubleshooting
 
