@@ -228,6 +228,24 @@ Single-app mode does not check for Bun. It needs Node.js with npx on the runner.
 - Install detection covers npm and bun lockfiles. Repositories using pnpm or yarn need an explicit `install-command`, and deploys are not tested against them yet.
 - Workflow runs triggered from forks receive no OIDC token from GitHub, so they skip deploying unless a `PRISMA_SERVICE_TOKEN` secret is provided.
 
+## Log in to Prisma Postgres
+
+`prisma/cloud-deploy-action/postgres-login` is a separate, smaller action. It sets `DATABASE_URL` for the next steps of a job, so you can run migrations or scripts without saving a database password in GitHub. It does not deploy anything.
+
+Turn on **GitHub Actions database login** in your project's settings in the Prisma Console, then add the step right before the one that connects:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+
+# ...
+      - uses: prisma/cloud-deploy-action/postgres-login@v1
+      - run: npx prisma db migrate --db "$DATABASE_URL"
+```
+
+The job logs in to the database on the project branch with the same name as its Git branch. Only `push` and `schedule` runs can log in. The login is valid for 5 minutes, and connections that are already open keep working.
+
 ## Troubleshooting
 
 - Connecting a repository in the Prisma Console runs a setup job that opens a pull request adding the Quick-start workflow above. If that job fails (its install step resolves dependencies from scratch, so it can fail on peer-dependency conflicts a committed lockfile would avoid), no pull request appears and nothing in the Console points back here. Add the Quick-start workflow by hand instead; the OIDC exchange works as soon as the repository is connected, whether or not the setup job succeeded.

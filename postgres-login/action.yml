@@ -1,0 +1,5 @@
+name: Log in to Prisma Postgres
+description: Set DATABASE_URL for the next steps, without a saved database password
+runs:
+  using: node24
+  main: main.mjs
