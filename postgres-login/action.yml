@@ -1,5 +1,5 @@
 name: Log in to Prisma Postgres
-description: Set DATABASE_URL for the next steps, without a saved database password
+description: Set DATABASE_URL for the next steps, using GitHub OIDC instead of a saved password
 runs:
   using: node24
   main: main.mjs
